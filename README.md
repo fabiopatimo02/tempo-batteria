@@ -1,0 +1,129 @@
+<div align="center">
+
+<img src="immagini/copertina.png" alt="Tempo Batteria" width="100%">
+
+# 🔋 Tempo Batteria
+
+**Quanto dura ancora il Mac, in ore e minuti, nella barra dei menu. Solo i numeri, senza icona. In carica, i watt che entrano.**
+
+![Versione](https://img.shields.io/badge/versione-1.2-0D8C9E)
+![macOS](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)
+![Swift](https://img.shields.io/badge/Swift-AppKit-F05138?logo=swift&logoColor=white)
+![Dipendenze](https://img.shields.io/badge/dipendenze-nessuna-2ea44f)
+![Lingua](https://img.shields.io/badge/lingua-italiano-009246)
+
+[Cosa fa](#-cosa-fa) · [Come si legge](#-come-si-legge) · [Installazione](#-installazione) · [Come funziona](#%EF%B8%8F-come-funziona) · [Novità](#-novità) · [I prompt usati](#-i-prompt-che-lhanno-creato)
+
+</div>
+
+---
+
+## ✨ Cosa fa
+
+| | |
+|---|---|
+| ⏱️ **Autonomia** | Ore e minuti che restano, calcolati sul consumo vero degli ultimi 10 minuti. |
+| 🔌 **Potenza in ingresso** | Col caricatore attaccato mostra i watt che entrano davvero. |
+| 🟠 **Caricatore che non basta** | I watt diventano arancioni se la batteria cala anche in carica. |
+| 🔁 **Va e viene** | Nel menu avvisa se il caricatore si stacca e riattacca da solo. |
+| 🔔 **Avvisi** | Un suono all'80%, e al 100% un altro suono con una voce. |
+| 📋 **Menu** | Tempo alla carica completa, percentuale, consumo medio, potenza del caricatore. |
+| 🪶 **Leggero** | Si aggiorna ogni 10 secondi e ridisegna solo se il testo cambia. |
+
+> [!NOTE]
+> Serve un **Mac portatile**. Legge i dati della batteria direttamente dal Mac: nessuna connessione a Internet, nessun permesso da dare.
+
+---
+
+## 👀 Come si legge
+
+<img src="immagini/stati.png" alt="Autonomia, watt in ingresso, caricatore che non basta" width="100%">
+
+| Nella barra | Significato |
+|---|---|
+| `3:45` | A batteria: restano **3 ore e 45 minuti** |
+| `65 W` | In carica: entrano **65 watt** |
+| `19 W` arancione | Il caricatore **non basta**: la batteria cala lo stesso |
+| `0 W` | Il caricatore è attaccato ma non dà corrente |
+
+---
+
+## 📦 Installazione
+
+**Serve:** macOS 13 o più recente e gli strumenti per sviluppatori di Apple.
+
+```bash
+xcode-select --install          # solo la prima volta, se non li hai
+git clone https://github.com/fabiopatimo02/tempo-batteria.git
+cd tempo-batteria
+./installa.sh
+```
+
+L'installazione compila l'app, la mette in `~/Applications` e la fa partire a ogni accensione del Mac.
+
+**Riavviarla o aggiornarla:** di nuovo `./installa.sh`.
+**Toglierla:** `./disinstalla.sh` (sposta tutto nel Cestino).
+
+---
+
+## ⚙️ Come funziona
+
+```mermaid
+flowchart LR
+    A[Batteria del Mac] -- energia rimasta --> C[Tempo Batteria<br>barra dei menu]
+    B[Consumo del Mac<br>ultimi 10 minuti] --> C
+    D[Caricatore] -- watt in ingresso --> C
+    C -- 80% e 100% --> E[Suoni e voce]
+```
+
+**Il calcolo:** energia rimasta nella batteria divisa per il consumo medio degli ultimi 10 minuti.
+
+| File | Cosa fa |
+|---|---|
+| [`TempoBatteria.swift`](TempoBatteria.swift) | Tutta l'app: legge la batteria, calcola l'autonomia, scrive nella barra e suona gli avvisi. |
+| [`installa.sh`](installa.sh) | Compila l'app e attiva l'avvio automatico. |
+
+**Prove:**
+
+```bash
+APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
+"$APP" --stampa        # scrive i dati di adesso
+"$APP" --prova-suoni   # fa sentire i due avvisi
+```
+
+---
+
+## 🆕 Novità
+
+| Versione | Data | Cosa è arrivato |
+|---|---|---|
+| **1.2** | 19/12/2026 | Watt in arancione, senza simboli, quando il caricatore non basta |
+| **1.1** | 16/12/2026 | Suoni all'80% e al 100%, avviso se il caricatore va e viene |
+| **1.0** | 16/12/2026 | Autonomia in ore e minuti, watt in ingresso, tempo alla carica completa |
+
+---
+
+## 💬 I prompt che l'hanno creato
+
+Il progetto è nato chiedendo le cose a Claude, una alla volta. Questi sono i messaggi principali, in ordine:
+
+<details>
+<summary><b>Mostra i 6 prompt</b></summary>
+
+1. L'app coconut battery ha l'icona della status bar che ha una batteria e accanto la durata di quanto mi rimane ancora il mac acceso. se puoi semplicemente rimuovere l'icona della batteria e lasciare solo i numeri accanto
+2. no claude mi interessa il tempo rimanente di autonomia, non la percentuale
+3. compatta il testo del wattaggio con la versione condensed del font
+4. quando è in carica, al posto della durata di autonomia, non mostrare nulla, mostra solo la potenza di input, e vorrei che si vedesse nel menu che si apre cliccando l'icona il tempo alla carica completa
+5. mi indica 0W ma ho attaccato un caricatore da 19W, c'è qualcosa che non va
+6. usa un punto esclamativo senza triangolo per la batteria, così usiamo meno spazio
+
+</details>
+
+> [!IMPORTANT]
+> I dati della batteria arrivano da una parte di macOS non documentata: con un aggiornamento, o su Mac molto diversi, alcuni valori potrebbero mancare.
+
+---
+
+<div align="center">
+<sub>Fatto su un Mac, in italiano, con Claude Code. Licenza MIT.</sub>
+</div>

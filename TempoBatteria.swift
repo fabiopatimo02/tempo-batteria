@@ -1,0 +1,378 @@
+// Tempo Batteria: testo nella barra dei menu, senza icona.
+// - A batteria: solo l'autonomia stimata (es. 3:45).
+// - Col caricatore attaccato: solo la potenza che entra (es. 19 W), in font condensed.
+//
+// Come calcola l'autonomia: energia rimasta nella batteria (mAh x volt) diviso il
+// consumo medio del Mac negli ultimi 10 minuti. Il consumo lo legge dal Mac
+// (AppleSmartBattery > PowerTelemetryData > SystemLoad, in milliwatt), che vale
+// anche con l'alimentatore attaccato. Quindi in carica dice "quanto durerebbe se
+// staccassi adesso", usando il Mac come lo stai usando.
+//
+// La potenza in ingresso la legge da PowerTelemetryData > SystemPowerIn (milliwatt).
+//
+// Clic sul testo: tempo alla carica completa (se in carica), autonomia stimata,
+// percentuale e consumo medio, dati del caricatore, "Esci".
+
+import Cocoa
+import IOKit
+import IOKit.ps
+import CoreText
+import AVFoundation
+
+// Avvisi sonori durante la carica: all'80% un suono, al 100% un altro suono
+// e una voce che dice "Il Mac è carico al 100 per cento".
+final class Avvisi {
+    let voce = AVSpeechSynthesizer()
+    var ultimaPercentuale: Int?
+
+    func controlla(pct: Int, attaccato: Bool, pieno: Bool) {
+        defer { ultimaPercentuale = attaccato ? pct : nil }
+        // Suona solo quando la soglia viene superata mentre è in carica,
+        // non all'avvio del Mac né se attacchi il caricatore oltre la soglia.
+        guard attaccato, let prima = ultimaPercentuale else { return }
+        if prima < 80 && pct >= 80 && pct < 100 { suono80() }
+        if prima < 100 && (pct >= 100 || pieno) { suono100() }
+    }
+
+    func suono80() { NSSound(named: "Glass")?.play() }
+
+    func suono100() {
+        NSSound(named: "Hero")?.play()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            let frase = AVSpeechUtterance(string: "Il Mac è carico al 100 per cento")
+            frase.voice = AVSpeechSynthesisVoice(language: "it-IT")
+            self.voce.speak(frase)
+        }
+    }
+}
+
+struct Risultato {
+    var potenza: String? = nil    // "19 W": se c'è, nella barra va questo al posto dell'autonomia
+    var carica: String? = nil     // riga "Carica completa tra …", solo col caricatore
+    var autonomia = "–:––"
+    var dettagli = ""
+    var caricatore: String? = nil // riga sul caricatore, solo se attaccato
+    var pct = 0
+    var attaccato = false
+    var pieno = false
+    var siScarica = false         // caricatore attaccato ma la batteria cala: watt in arancione
+    var intermittenza: String? = nil // riga "il caricatore va e viene", se succede
+}
+
+struct Campione {
+    let accumulato: Double   // AccumulatedSystemLoad
+    let conteggio: Double    // SystemLoadAccumulatorCount
+    let quando: Date
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let menu = NSMenu()
+    let rigaCarica = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let rigaAutonomia = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let rigaDettagli = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let rigaCaricatore = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let rigaIntermittenza = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    var timer: Timer?
+    let stima = Stima()
+    let avvisi = Avvisi()
+    var ultimoCalcolo: Date?
+    var disegnato = ""            // testo e colore già in barra
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        rigaCarica.isEnabled = false
+        rigaAutonomia.isEnabled = false
+        rigaDettagli.isEnabled = false
+        rigaCaricatore.isEnabled = false
+        rigaIntermittenza.isEnabled = false
+        menu.addItem(rigaCarica)
+        menu.addItem(rigaAutonomia)
+        menu.addItem(rigaDettagli)
+        menu.addItem(rigaCaricatore)
+        menu.addItem(rigaIntermittenza)
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Esci da Tempo Batteria",
+                                action: #selector(NSApplication.terminate(_:)),
+                                keyEquivalent: "q"))
+        item.menu = menu
+        update()
+
+        // Aggiorna ogni 10 secondi e subito quando si attacca/stacca l'alimentatore.
+        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            self?.update()
+        }
+        let ctx = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
+        if let src = IOPSNotificationCreateRunLoopSource({ ctx in
+            guard let ctx else { return }
+            Unmanaged<AppDelegate>.fromOpaque(ctx).takeUnretainedValue().update(subito: true)
+        }, ctx)?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), src, .defaultMode)
+        }
+    }
+
+    func update(subito: Bool = false) {
+        // Al massimo un calcolo ogni 5 secondi, anche se macOS avvisa più spesso
+        // (tranne quando si attacca o stacca il caricatore).
+        if !subito, let ultimo = ultimoCalcolo, Date().timeIntervalSince(ultimo) < 5 { return }
+        ultimoCalcolo = Date()
+        let r = stima.calcola()
+        avvisi.controlla(pct: r.pct, attaccato: r.attaccato, pieno: r.pieno)
+        // Ridisegno solo se cambia il testo o il colore, per non far lavorare la barra dei menu.
+        let testo = titoloBarra(r)
+        let chiave = testo.string + (r.siScarica ? "!" : "")
+        if chiave != disegnato { disegnato = chiave; item.button?.attributedTitle = testo }
+        let riga = "Autonomia stimata: \(r.autonomia)"
+        if rigaAutonomia.title != riga { rigaAutonomia.title = riga }
+        if rigaDettagli.title != r.dettagli { rigaDettagli.title = r.dettagli }
+        imposta(rigaCarica, r.carica)
+        imposta(rigaCaricatore, r.caricatore)
+        imposta(rigaIntermittenza, r.intermittenza)
+    }
+
+    // Riga del menu facoltativa: nascosta se non c'è niente da dire.
+    func imposta(_ voce: NSMenuItem, _ testo: String?) {
+        if voce.title != (testo ?? "") { voce.title = testo ?? "" }
+        if voce.isHidden != (testo == nil) { voce.isHidden = testo == nil }
+    }
+}
+
+final class Stima {
+    var campioni: [Campione] = []
+    var storicoIngresso: [(quando: Date, mW: Double)] = []   // ultimi 5 minuti col caricatore
+    let finestra: TimeInterval = 10 * 60   // media dei consumi sugli ultimi 10 minuti
+
+    // Tutte le proprietà della batteria dal registro di sistema.
+    func proprietaBatteria() -> [String: Any]? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault,
+                                                  IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        var props: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+              let dict = props?.takeRetainedValue() as? [String: Any] else { return nil }
+        return dict
+    }
+
+    func numero(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+
+    // Consumo medio in milliwatt sugli ultimi 10 minuti (o quello del momento, all'avvio).
+    func consumoMedio(_ tele: [String: Any]) -> Double? {
+        let adesso = Date()
+        if let acc = numero(tele["AccumulatedSystemLoad"]),
+           let cnt = numero(tele["SystemLoadAccumulatorCount"]) {
+            // Se i contatori ripartono da zero, ricomincio la media.
+            if let ultimo = campioni.last, acc < ultimo.accumulato || cnt < ultimo.conteggio {
+                campioni.removeAll()
+            }
+            campioni.append(Campione(accumulato: acc, conteggio: cnt, quando: adesso))
+            campioni.removeAll { adesso.timeIntervalSince($0.quando) > finestra }
+            if let primo = campioni.first, let ultimo = campioni.last,
+               ultimo.conteggio > primo.conteggio {
+                let media = (ultimo.accumulato - primo.accumulato) / (ultimo.conteggio - primo.conteggio)
+                if media > 300 { return media }
+            }
+        }
+        if let istantaneo = numero(tele["SystemLoad"]), istantaneo > 300 { return istantaneo }
+        return nil
+    }
+
+    func calcola() -> Risultato {
+        var r = Risultato()
+        guard let p = proprietaBatteria() else {
+            r.dettagli = "Nessuna batteria trovata"
+            return r
+        }
+        let dati = p["BatteryData"] as? [String: Any] ?? [:]
+        let tele = p["PowerTelemetryData"] as? [String: Any] ?? [:]
+        let mAh = numero(dati["RemainingCapacity"]) ?? numero(dati["AppleRawCurrentCapacity"])
+            ?? numero(p["AppleRawCurrentCapacity"]) ?? 0
+        let mV = numero(p["Voltage"]) ?? 0
+        let pct = Int(numero(p["CurrentCapacity"]) ?? 0)
+        let attaccato = (p["ExternalConnected"] as? Bool) ?? false
+        let inCarica = (p["IsCharging"] as? Bool) ?? false
+        let pieno = (p["FullyCharged"] as? Bool) ?? false
+        r.pct = pct
+        r.attaccato = attaccato
+        r.pieno = pieno
+        let energia = mAh * mV / 1000        // milliwattora rimasti
+
+        r.dettagli = "Batteria \(pct)%"
+        if let mW = consumoMedio(tele), energia > 0 {
+            let minuti = min(Int((energia / mW * 60).rounded()), 99 * 60 + 59)
+            r.autonomia = hm(minuti)
+            r.dettagli += " · consumo medio \(watt(mW, decimali: 1)) W"
+        }
+        r.dettagli += attaccato ? (inCarica ? " · in carica" : " · alimentatore") : " · a batteria"
+
+        // Col caricatore attaccato: potenza in ingresso (milliwatt) e tempo alla carica completa.
+        let ingresso = numero(tele["SystemPowerIn"]) ?? 0
+        let consumoOra = numero(tele["SystemLoad"]) ?? 0
+        // Corrente della batteria in mA: negativa = si sta scaricando.
+        // Il Mac la dà come numero senza segno a 64 bit, quindi la riconverto.
+        var corrente = 0.0
+        if let n = p["Amperage"] as? NSNumber { corrente = Double(Int64(bitPattern: n.uint64Value)) }
+        r.siScarica = attaccato && !pieno && pct < 100 && (corrente < -50 || consumoOra > ingresso + 1000)
+        let nominale = numero((p["AdapterDetails"] as? [String: Any])?["Watts"]) ?? 0
+        let daCaricatore = nominale > 0 ? "caricatore da \(Int(nominale)) W" : "caricatore attaccato"
+        if attaccato {
+            // Il valore vero di adesso: se il caricatore non dà corrente, è 0 W.
+            r.potenza = "\(watt(ingresso, decimali: 0)) W"
+            let daCorrente = ingresso >= 500
+            if pieno || pct >= 100 {
+                r.carica = "Batteria carica"
+            } else if !daCorrente {
+                r.carica = "Carica completa: ora il caricatore non dà corrente"
+            } else if let m = minutiAllaCarica(p) {
+                r.carica = "Carica completa tra \(hm(m))"
+            } else if consumoOra > ingresso + 1000 {
+                r.carica = "Carica completa: mai, il caricatore non basta"
+            } else {
+                r.carica = "Carica completa: sto calcolando"
+            }
+            var riga = "Entrano \(watt(ingresso, decimali: 1)) W · \(daCaricatore)"
+            if !daCorrente {
+                riga += " · ora non dà corrente"
+            } else if consumoOra > ingresso + 1000 {
+                riga += " · non basta: la batteria cala"
+            }
+            r.caricatore = riga
+
+            // Il caricatore va e viene? Guardo gli ultimi 5 minuti.
+            let adesso = Date()
+            storicoIngresso.append((adesso, ingresso))
+            storicoIngresso.removeAll { adesso.timeIntervalSince($0.quando) > 5 * 60 }
+            let conCorrente = storicoIngresso.filter { $0.mW >= 500 }.count
+            let durata = adesso.timeIntervalSince(storicoIngresso.first?.quando ?? adesso)
+            if durata >= 60, conCorrente > 0, conCorrente < storicoIngresso.count {
+                let quota = Int((Double(conCorrente) / Double(storicoIngresso.count) * 100).rounded())
+                let media = storicoIngresso.map { $0.mW }.reduce(0, +) / Double(storicoIngresso.count)
+                let minuti = max(1, Int((durata / 60).rounded()))
+                r.intermittenza = "Va e viene: corrente per il \(quota)% del tempo negli ultimi \(minuti) min, in media \(watt(media, decimali: 1)) W"
+            }
+        } else {
+            storicoIngresso.removeAll()
+        }
+        return r
+    }
+
+    // Minuti alla carica completa: la stima di macOS (la stessa di Monitoraggio Attività),
+    // altrimenti quella della batteria (AvgTimeToFull). nil se nessuna delle due c'è.
+    func minutiAllaCarica(_ p: [String: Any]) -> Int? {
+        let blob = IOPSCopyPowerSourcesInfo().takeRetainedValue()
+        let lista = IOPSCopyPowerSourcesList(blob).takeRetainedValue() as [CFTypeRef]
+        if let ps = lista.first,
+           let d = IOPSGetPowerSourceDescription(blob, ps)?.takeUnretainedValue() as? [String: Any],
+           let m = d[kIOPSTimeToFullChargeKey] as? Int, m > 0 {
+            return m
+        }
+        if let m = numero(p["AvgTimeToFull"]), m > 0, m < 65535 { return Int(m) }
+        return nil
+    }
+
+    func watt(_ mW: Double, decimali: Int) -> String {
+        String(format: "%.\(decimali)f", mW / 1000).replacingOccurrences(of: ".", with: ",")
+    }
+
+    func hm(_ m: Int) -> String { String(format: "%d:%02d", m / 60, m % 60) }
+}
+
+// Testo della barra: a batteria l'autonomia nel font normale; col caricatore solo i
+// watt nel font condensed. Cifre a larghezza fissa, così il testo non balla.
+func titoloBarra(_ r: Risultato) -> NSAttributedString {
+    let dimensione = NSFont.menuBarFont(ofSize: 0).pointSize
+    let cifreFisse: [NSFontDescriptor.AttributeName: Any] = [.featureSettings: [[
+        NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+        NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector]]]
+    let normale = NSFont.monospacedDigitSystemFont(ofSize: dimensione, weight: .regular)
+    let base = NSFont.systemFont(ofSize: dimensione, weight: .regular, width: .condensed)
+    let condensato = NSFont(descriptor: base.fontDescriptor.addingAttributes(cifreFisse),
+                            size: dimensione) ?? base
+    if let p = r.potenza {
+        // Caricatore che non basta: i watt diventano arancioni, senza simboli, per risparmiare spazio.
+        return NSAttributedString(string: p, attributes: [.font: condensato,
+                                                          .foregroundColor: r.siScarica ? NSColor.systemOrange : NSColor.labelColor])
+    }
+    return NSAttributedString(string: r.autonomia,
+                              attributes: [.font: normale, .foregroundColor: NSColor.labelColor])
+}
+
+// Anteprima per controllo: disegna il testo della barra su sfondo chiaro e scuro, ingrandito.
+func salvaAnteprima(_ testo: NSAttributedString, in percorso: String) {
+    let scala: CGFloat = 6
+    let sz = testo.size()
+    let riga = sz.height + 10
+    let punti = NSSize(width: sz.width + 20, height: riga * 2)
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(punti.width * scala),
+                                     pixelsHigh: Int(punti.height * scala), bitsPerSample: 8,
+                                     samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+    else { return }
+    rep.size = punti
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSColor(white: 0.92, alpha: 1).setFill()
+    NSRect(x: 0, y: riga, width: punti.width, height: riga).fill()
+    NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+        testo.draw(at: NSPoint(x: 10, y: riga + 5))
+    }
+    NSColor(white: 0.12, alpha: 1).setFill()
+    NSRect(x: 0, y: 0, width: punti.width, height: riga).fill()
+    NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+        testo.draw(at: NSPoint(x: 10, y: 5))
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: percorso))
+}
+
+// Prova grafica del triangolo: --anteprima-scarica file.png
+if let i = CommandLine.arguments.firstIndex(of: "--anteprima-scarica"), i + 1 < CommandLine.arguments.count {
+    var r = Stima().calcola()
+    r.potenza = r.potenza ?? "0 W"
+    r.siScarica = true
+    salvaAnteprima(titoloBarra(r), in: CommandLine.arguments[i + 1])
+    exit(0)
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--anteprima"), i + 1 < CommandLine.arguments.count {
+    salvaAnteprima(titoloBarra(Stima().calcola()), in: CommandLine.arguments[i + 1])
+    exit(0)
+}
+
+// Prova dei suoni: --prova-suoni fa sentire l'avviso dell'80% e poi quello del 100%.
+if CommandLine.arguments.contains("--prova-suoni") {
+    let a = Avvisi()
+    a.suono80()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { a.suono100() }
+    RunLoop.main.run(until: Date().addingTimeInterval(9))
+    exit(0)
+}
+
+// Prova: --osserva N fa N calcoli a 10 secondi di distanza e stampa barra e intermittenza.
+if let i = CommandLine.arguments.firstIndex(of: "--osserva"), i + 1 < CommandLine.arguments.count,
+   let volte = Int(CommandLine.arguments[i + 1]) {
+    let stima = Stima()
+    for n in 1...volte {
+        let r = stima.calcola()
+        print("\(n)/\(volte)  \(titoloBarra(r).string)  |  \(r.carica ?? "")  |  \(r.intermittenza ?? "-")")
+        fflush(stdout)
+        if n < volte { sleep(10) }
+    }
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--stampa") {
+    let r = Stima().calcola()
+    print(titoloBarra(r).string)
+    if let c = r.carica { print("  \(c)") }
+    print("  Autonomia stimata: \(r.autonomia)")
+    print("  \(r.dettagli)")
+    if let c = r.caricatore { print("  \(c)") }
+    if let c = r.intermittenza { print("  \(c)") }
+    exit(0)
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()
