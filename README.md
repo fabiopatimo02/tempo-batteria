@@ -6,7 +6,7 @@
 
 **Quanto dura ancora il Mac, in ore e minuti, nella barra dei menu. Solo i numeri, senza icona. In carica, i watt che entrano.**
 
-![Versione](https://img.shields.io/badge/versione-1.2-0D8C9E)
+![Versione](https://img.shields.io/badge/versione-1.3-0D8C9E)
 ![macOS](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-AppKit-F05138?logo=swift&logoColor=white)
 ![Dipendenze](https://img.shields.io/badge/dipendenze-nessuna-2ea44f)
@@ -97,6 +97,7 @@ APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 
 | Versione | Data | Cosa è arrivato |
 |---|---|---|
+| **1.3** | 23/12/2026 | Anche l'autonomia è in carattere condensato, come i watt: occupa meno spazio |
 | **1.2** | 19/12/2026 | Watt in arancione, senza simboli, quando il caricatore non basta |
 | **1.1** | 16/12/2026 | Suoni all'80% e al 100%, avviso se il caricatore va e viene |
 | **1.0** | 16/12/2026 | Autonomia in ore e minuti, watt in ingresso, tempo alla carica completa |

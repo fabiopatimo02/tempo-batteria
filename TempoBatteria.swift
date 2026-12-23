@@ -276,14 +276,13 @@ final class Stima {
     func hm(_ m: Int) -> String { String(format: "%d:%02d", m / 60, m % 60) }
 }
 
-// Testo della barra: a batteria l'autonomia nel font normale; col caricatore solo i
-// watt nel font condensed. Cifre a larghezza fissa, così il testo non balla.
+// Testo della barra: a batteria l'autonomia, col caricatore solo i watt,
+// tutti e due nel font condensed. Cifre a larghezza fissa, così il testo non balla.
 func titoloBarra(_ r: Risultato) -> NSAttributedString {
     let dimensione = NSFont.menuBarFont(ofSize: 0).pointSize
     let cifreFisse: [NSFontDescriptor.AttributeName: Any] = [.featureSettings: [[
         NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
         NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector]]]
-    let normale = NSFont.monospacedDigitSystemFont(ofSize: dimensione, weight: .regular)
     let base = NSFont.systemFont(ofSize: dimensione, weight: .regular, width: .condensed)
     let condensato = NSFont(descriptor: base.fontDescriptor.addingAttributes(cifreFisse),
                             size: dimensione) ?? base
@@ -293,7 +292,7 @@ func titoloBarra(_ r: Risultato) -> NSAttributedString {
                                                           .foregroundColor: r.siScarica ? NSColor.systemOrange : NSColor.labelColor])
     }
     return NSAttributedString(string: r.autonomia,
-                              attributes: [.font: normale, .foregroundColor: NSColor.labelColor])
+                              attributes: [.font: condensato, .foregroundColor: NSColor.labelColor])
 }
 
 // Anteprima per controllo: disegna il testo della barra su sfondo chiaro e scuro, ingrandito.
