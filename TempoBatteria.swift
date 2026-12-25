@@ -56,6 +56,7 @@ struct Risultato {
     var attaccato = false
     var pieno = false
     var siScarica = false         // caricatore attaccato ma la batteria cala: watt in arancione
+    var ottimizzato = false       // il Mac tiene ferma la carica apposta (caricamento ottimizzato o limite di carica): watt in verde
     var intermittenza: String? = nil // riga "il caricatore va e viene", se succede
 }
 
@@ -119,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         avvisi.controlla(pct: r.pct, attaccato: r.attaccato, pieno: r.pieno)
         // Ridisegno solo se cambia il testo o il colore, per non far lavorare la barra dei menu.
         let testo = titoloBarra(r)
-        let chiave = testo.string + (r.siScarica ? "!" : "")
+        let chiave = testo.string + (r.siScarica ? "!" : r.ottimizzato ? "+" : "")
         if chiave != disegnato { disegnato = chiave; item.button?.attributedTitle = testo }
         let riga = "Autonomia stimata: \(r.autonomia)"
         if rigaAutonomia.title != riga { rigaAutonomia.title = riga }
@@ -218,7 +219,12 @@ final class Stima {
             // Il valore vero di adesso: se il caricatore non dà corrente, è 0 W.
             r.potenza = "\(watt(ingresso, decimali: 0)) W"
             let daCorrente = ingresso >= 500
-            if pieno || pct >= 100 {
+            // Carica ferma apposta: attaccato, corrente che arriva, batteria né in carica né in scarica.
+            let ferma = daCorrente && !inCarica && !pieno && pct < 100 && abs(corrente) < 50
+            r.ottimizzato = ferma && !r.siScarica && caricaLimitata(p)
+            if r.ottimizzato {
+                r.carica = "Carica in pausa: caricamento ottimizzato"
+            } else if pieno || pct >= 100 {
                 r.carica = "Batteria carica"
             } else if !daCorrente {
                 r.carica = "Carica completa: ora il caricatore non dà corrente"
@@ -255,6 +261,24 @@ final class Stima {
         return r
     }
 
+    // Il motivo per cui la batteria non carica: il segnale 0x1000000 è il limite deciso da macOS.
+    // Se manca, lo chiedo a macOS (pmset -g battlimit), al massimo ogni 5 minuti e solo a carica ferma.
+    static let segnaleLimite: UInt64 = 0x1000000
+    private var limiteChiesto = Date.distantPast, limiteAttivo = false
+    func caricaLimitata(_ p: [String: Any]) -> Bool {
+        if let n = (p["ChargerData"] as? [String: Any])?["NotChargingReason"] as? NSNumber, n.uint64Value & Self.segnaleLimite != 0 { return true }
+        if Date().timeIntervalSince(limiteChiesto) > 300 {
+            limiteChiesto = Date(); limiteAttivo = false
+            let c = Process(), t = Pipe(); c.executableURL = URL(fileURLWithPath: "/usr/bin/pmset"); c.arguments = ["-g", "battlimit"]
+            c.standardOutput = t; c.standardError = FileHandle.nullDevice
+            if (try? c.run()) != nil {
+                limiteAttivo = String(decoding: t.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).contains("chargeSocLimitReason")
+                c.waitUntilExit()
+            }
+        }
+        return limiteAttivo
+    }
+
     // Minuti alla carica completa: la stima di macOS (la stessa di Monitoraggio Attività),
     // altrimenti quella della batteria (AvgTimeToFull). nil se nessuna delle due c'è.
     func minutiAllaCarica(_ p: [String: Any]) -> Int? {
@@ -289,7 +313,7 @@ func titoloBarra(_ r: Risultato) -> NSAttributedString {
     if let p = r.potenza {
         // Caricatore che non basta: i watt diventano arancioni, senza simboli, per risparmiare spazio.
         return NSAttributedString(string: p, attributes: [.font: condensato,
-                                                          .foregroundColor: r.siScarica ? NSColor.systemOrange : NSColor.labelColor])
+                                                          .foregroundColor: r.siScarica ? NSColor.systemOrange : r.ottimizzato ? NSColor.systemGreen : NSColor.labelColor])
     }
     return NSAttributedString(string: r.autonomia,
                               attributes: [.font: condensato, .foregroundColor: NSColor.labelColor])

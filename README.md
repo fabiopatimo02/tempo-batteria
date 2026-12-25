@@ -6,7 +6,7 @@
 
 **Quanto dura ancora il Mac, in ore e minuti, nella barra dei menu. Solo i numeri, senza icona. In carica, i watt che entrano.**
 
-![Versione](https://img.shields.io/badge/versione-1.3-0D8C9E)
+![Versione](https://img.shields.io/badge/versione-1.4-0D8C9E)
 ![macOS](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-AppKit-F05138?logo=swift&logoColor=white)
 ![Dipendenze](https://img.shields.io/badge/dipendenze-nessuna-2ea44f)
@@ -24,6 +24,7 @@
 |---|---|
 | ⏱️ **Autonomia** | Ore e minuti che restano, calcolati sul consumo vero degli ultimi 10 minuti. |
 | 🔌 **Potenza in ingresso** | Col caricatore attaccato mostra i watt che entrano davvero. |
+| 🟢 **Caricamento ottimizzato** | I watt diventano verdi quando macOS mette in pausa la carica per proteggere la batteria. |
 | 🟠 **Caricatore che non basta** | I watt diventano arancioni se la batteria cala anche in carica. |
 | 🔁 **Va e viene** | Nel menu avvisa se il caricatore si stacca e riattacca da solo. |
 | 🔔 **Avvisi** | Un suono all'80%, e al 100% un altro suono con una voce. |
@@ -43,6 +44,7 @@
 |---|---|
 | `3:45` | A batteria: restano **3 ore e 45 minuti** |
 | `65 W` | In carica: entrano **65 watt** |
+| `19 W` verde | Carica in pausa per il **caricamento ottimizzato** o il limite di carica |
 | `19 W` arancione | Il caricatore **non basta**: la batteria cala lo stesso |
 | `0 W` | Il caricatore è attaccato ma non dà corrente |
 
@@ -97,6 +99,7 @@ APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 
 | Versione | Data | Cosa è arrivato |
 |---|---|---|
+| **1.4** | 25/12/2026 | Watt in verde durante il caricamento ottimizzato, con una riga nel menu |
 | **1.3** | 23/12/2026 | Anche l'autonomia è in carattere condensato, come i watt: occupa meno spazio |
 | **1.2** | 19/12/2026 | Watt in arancione, senza simboli, quando il caricatore non basta |
 | **1.1** | 16/12/2026 | Suoni all'80% e al 100%, avviso se il caricatore va e viene |
