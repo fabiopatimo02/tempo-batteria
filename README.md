@@ -38,7 +38,7 @@
 
 ## 👀 Come si legge
 
-<img src="immagini/stati.png" alt="Autonomia, watt in ingresso, caricatore che non basta" width="100%">
+<img src="immagini/stati.png" alt="Autonomia, watt in ingresso, caricamento ottimizzato, caricatore che non basta" width="100%">
 
 | Nella barra | Significato |
 |---|---|
