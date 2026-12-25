@@ -58,6 +58,43 @@ struct Risultato {
     var siScarica = false         // caricatore attaccato ma la batteria cala: watt in arancione
     var ottimizzato = false       // il Mac tiene ferma la carica apposta (caricamento ottimizzato o limite di carica): watt in verde
     var intermittenza: String? = nil // riga "il caricatore va e viene", se succede
+    var andamento: String? = nil     // riga "Ricarica in aumento / stabile / in calo", solo mentre carica
+}
+
+// Andamento della ricarica: quanta potenza entra nella batteria adesso rispetto a qualche minuto fa.
+// Guarda la batteria e non il caricatore, perché i watt in ingresso cambiano anche solo se il Mac lavora di più.
+struct Andamento {
+    struct Punto { let quando: Date, batteria, ingresso, consumo: Double }   // milliwatt
+    var punti: [Punto] = []
+
+    mutating func aggiungi(_ p: Punto) {
+        // Dopo uno stop o una pausa del Mac i valori vecchi non valgono più.
+        if let u = punti.last, p.quando.timeIntervalSince(u.quando) > 90 { punti.removeAll() }
+        punti.append(p)
+        punti.removeAll { p.quando.timeIntervalSince($0.quando) > 10 * 60 }
+    }
+
+    // Confronta la media dei primi 90 secondi con quella degli ultimi 90, su un massimo di 10 minuti.
+    func riga(pct: Int, gradi: () -> Double) -> String {
+        guard let primo = punti.first, let ultimo = punti.last,
+              ultimo.quando.timeIntervalSince(primo.quando) >= 4 * 60 else { return "Andamento ricarica: lo sto misurando" }
+        func media(_ v: [Punto], _ k: KeyPath<Punto, Double>) -> Double { v.map { $0[keyPath: k] }.reduce(0, +) / Double(v.count) }
+        let a = punti.filter { $0.quando.timeIntervalSince(primo.quando) <= 90 }
+        let b = punti.filter { ultimo.quando.timeIntervalSince($0.quando) <= 90 }
+        let prima = media(a, \.batteria), ora = media(b, \.batteria), cambio = ora - prima
+        func w(_ mW: Double) -> String { String(Int((mW / 1000).rounded())) }
+        // Sotto i 3 W o il 15% è il normale su e giù: la ricarica è stabile.
+        guard abs(cambio) >= max(3000, prima * 0.15) else { return "Ricarica stabile: \(w(ora)) W alla batteria" }
+        let valori = "\(w(prima)) → \(w(ora)) W alla batteria"
+        if cambio > 0 { return "Ricarica in aumento: \(valori)" }
+        let motivo: String
+        if pct >= 80 { motivo = "normale sopra l'80%" }
+        else if case let g = gradi(), g >= 40 { motivo = "batteria calda, \(Int(g.rounded()))°" }
+        else if media(b, \.consumo) - media(a, \.consumo) >= -cambio * 0.6 { motivo = "il Mac consuma di più" }
+        else if media(a, \.ingresso) - media(b, \.ingresso) >= -cambio * 0.6 { motivo = "arriva meno corrente, batteria al \(pct)%" }
+        else { motivo = "batteria al \(pct)%" }
+        return "Ricarica in calo: \(valori) · \(motivo)"
+    }
 }
 
 struct Campione {
@@ -74,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let rigaDettagli = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaCaricatore = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaIntermittenza = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let rigaAndamento = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     var timer: Timer?
     let stima = Stima()
     let avvisi = Avvisi()
@@ -86,7 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rigaDettagli.isEnabled = false
         rigaCaricatore.isEnabled = false
         rigaIntermittenza.isEnabled = false
+        rigaAndamento.isEnabled = false
         menu.addItem(rigaCarica)
+        menu.addItem(rigaAndamento)
         menu.addItem(rigaAutonomia)
         menu.addItem(rigaDettagli)
         menu.addItem(rigaCaricatore)
@@ -128,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         imposta(rigaCarica, r.carica)
         imposta(rigaCaricatore, r.caricatore)
         imposta(rigaIntermittenza, r.intermittenza)
+        imposta(rigaAndamento, r.andamento)
     }
 
     // Riga del menu facoltativa: nascosta se non c'è niente da dire.
@@ -140,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class Stima {
     var campioni: [Campione] = []
     var storicoIngresso: [(quando: Date, mW: Double)] = []   // ultimi 5 minuti col caricatore
+    var andamento = Andamento()
     let finestra: TimeInterval = 10 * 60   // media dei consumi sugli ultimi 10 minuti
 
     // Tutte le proprietà della batteria dal registro di sistema.
@@ -152,6 +194,18 @@ final class Stima {
         guard IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
               let dict = props?.takeRetainedValue() as? [String: Any] else { return nil }
         return dict
+    }
+
+    // Temperatura della batteria: sui Mac recenti sta nel blocco AppleSmartBatteryPack. 0 = non si legge.
+    func gradiBatteria() -> Double {
+        for nome in ["AppleSmartBatteryPack", "AppleSmartBattery"] {
+            let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(nome))
+            guard s != 0 else { continue }
+            defer { IOObjectRelease(s) }
+            func leggi(_ k: String) -> Any? { IORegistryEntryCreateCFProperty(s, k as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() }
+            if let t = numero((leggi("BatteryData") as? [String: Any])?["Temperature"]) ?? numero(leggi("Temperature")), t > 0 { return t / 100 }
+        }
+        return 0
     }
 
     func numero(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
@@ -257,6 +311,14 @@ final class Stima {
             }
         } else {
             storicoIngresso.removeAll()
+        }
+
+        // Andamento: solo mentre carica davvero. Se il caricatore va e viene lo dice già l'altra riga.
+        if attaccato, inCarica, !pieno, corrente > 0 {
+            andamento.aggiungi(.init(quando: Date(), batteria: corrente * mV / 1000, ingresso: ingresso, consumo: consumoOra))
+            if r.intermittenza == nil { r.andamento = andamento.riga(pct: pct, gradi: gradiBatteria) }
+        } else {
+            andamento.punti.removeAll()
         }
         return r
     }
@@ -370,13 +432,37 @@ if CommandLine.arguments.contains("--prova-suoni") {
     exit(0)
 }
 
+// Prova dell'andamento con dati finti: --prova-andamento
+if CommandLine.arguments.contains("--prova-andamento") {
+    func prova(_ nome: String, _ atteso: String, minuti: Double = 10, da: (Double, Double, Double), a: (Double, Double, Double), pct: Int = 45, gradi: Double = 30, buco: Bool = false) {
+        var x = Andamento(); let t0 = Date(timeIntervalSince1970: 0), n = Int(minuti * 6)
+        for k in 0...n {
+            let f = Double(k) / Double(n), balla = k % 2 == 0 ? 600.0 : -600
+            func v(_ p: Double, _ q: Double) -> Double { (p + (q - p) * f) * 1000 }
+            x.aggiungi(.init(quando: t0.addingTimeInterval(Double(k) * 10 + (buco && k > n / 2 ? 600 : 0)), batteria: v(da.0, a.0) + balla, ingresso: v(da.1, a.1), consumo: v(da.2, a.2)))
+        }
+        let r = x.riga(pct: pct, gradi: { gradi }); print(r.contains(atteso) ? "OK  " : "ERR ", nome, "→", r)
+    }
+    prova("appena attaccato", "misurando", minuti: 3, da: (40, 60, 12), a: (40, 60, 12))
+    prova("stabile", "stabile", da: (40, 60, 12), a: (41, 60, 12))
+    prova("in aumento", "aumento", da: (25, 40, 12), a: (45, 60, 12))
+    prova("in calo sopra l'80%", "normale", da: (45, 60, 12), a: (22, 38, 12), pct: 84)
+    prova("caricatore debole", "meno corrente", da: (45, 60, 12), a: (20, 35, 12))
+    prova("il Mac lavora", "consuma di più", da: (45, 60, 12), a: (20, 60, 37))
+    prova("batteria calda", "calda", da: (45, 60, 12), a: (20, 35, 12), gradi: 41.4)
+    prova("cambio piccolo a bassa potenza", "stabile", da: (8, 12, 4), a: (6, 10, 4))
+    prova("Mac in stop a metà", "stabile", da: (45, 60, 12), a: (45, 60, 12), buco: true)
+    prova("poco dopo lo stop", "misurando", minuti: 6, da: (45, 60, 12), a: (20, 35, 12), buco: true)
+    exit(0)
+}
+
 // Prova: --osserva N fa N calcoli a 10 secondi di distanza e stampa barra e intermittenza.
 if let i = CommandLine.arguments.firstIndex(of: "--osserva"), i + 1 < CommandLine.arguments.count,
    let volte = Int(CommandLine.arguments[i + 1]) {
     let stima = Stima()
     for n in 1...volte {
         let r = stima.calcola()
-        print("\(n)/\(volte)  \(titoloBarra(r).string)  |  \(r.carica ?? "")  |  \(r.intermittenza ?? "-")")
+        print("\(n)/\(volte)  \(titoloBarra(r).string)  |  \(r.carica ?? "")  |  \(r.andamento ?? "-")  |  \(r.intermittenza ?? "-")")
         fflush(stdout)
         if n < volte { sleep(10) }
     }
@@ -387,6 +473,8 @@ if CommandLine.arguments.contains("--stampa") {
     let r = Stima().calcola()
     print(titoloBarra(r).string)
     if let c = r.carica { print("  \(c)") }
+    if let c = r.andamento { print("  \(c)") }
+    print("  Temperatura batteria: \(Stima().gradiBatteria())°")
     print("  Autonomia stimata: \(r.autonomia)")
     print("  \(r.dettagli)")
     if let c = r.caricatore { print("  \(c)") }

@@ -26,6 +26,7 @@
 | 🔌 **Potenza in ingresso** | Col caricatore attaccato mostra i watt che entrano davvero. |
 | 🟢 **Caricamento ottimizzato** | I watt diventano verdi quando macOS mette in pausa la carica per proteggere la batteria. |
 | 🟠 **Caricatore che non basta** | I watt diventano arancioni se la batteria cala anche in carica. |
+| 📈 **Andamento della ricarica** | Nel menu dice se la ricarica è in aumento, stabile o in calo, e prova a spiegare perché cala. |
 | 🔁 **Va e viene** | Nel menu avvisa se il caricatore si stacca e riattacca da solo. |
 | 🔔 **Avvisi** | Un suono all'80%, e al 100% un altro suono con una voce. |
 | 📋 **Menu** | Tempo alla carica completa, percentuale, consumo medio, potenza del caricatore. |
@@ -47,6 +48,17 @@
 | `19 W` verde | Carica in pausa per il **caricamento ottimizzato** o il limite di carica |
 | `19 W` arancione | Il caricatore **non basta**: la batteria cala lo stesso |
 | `0 W` | Il caricatore è attaccato ma non dà corrente |
+
+**Andamento della ricarica (nel menu):** confronta la potenza che entra nella batteria adesso con quella di qualche minuto fa, fino a 10. Nei primi 4 minuti scrive "lo sto misurando".
+
+| Nel menu | Significato |
+|---|---|
+| `Ricarica in aumento: 27 → 44 W alla batteria` | La ricarica si sta potenziando |
+| `Ricarica stabile: 45 W alla batteria` | Nessun cambiamento importante |
+| `Ricarica in calo: 43 → 24 W alla batteria · normale sopra l'80%` | Il Mac rallenta da solo per proteggere la batteria |
+| `… · batteria calda`, `il Mac consuma di più`, `arriva meno corrente` | Il motivo più probabile del calo sotto l'80% |
+
+I watt alla batteria sono meno di quelli nella barra: il resto lo usa il Mac.
 
 ---
 
@@ -91,6 +103,7 @@ flowchart LR
 APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 "$APP" --stampa        # scrive i dati di adesso
 "$APP" --prova-suoni   # fa sentire i due avvisi
+"$APP" --prova-andamento   # controlla l'andamento con dati finti
 ```
 
 ---
@@ -99,6 +112,7 @@ APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 
 | Versione | Data | Cosa è arrivato |
 |---|---|---|
+| **1.5** | 25/12/2026 | Andamento della ricarica nel menu: in aumento, stabile o in calo, con il motivo |
 | **1.4** | 25/12/2026 | Watt in verde durante il caricamento ottimizzato, con una riga nel menu |
 | **1.3** | 23/12/2026 | Anche l'autonomia è in carattere condensato, come i watt: occupa meno spazio |
 | **1.2** | 19/12/2026 | Watt in arancione, senza simboli, quando il caricatore non basta |
