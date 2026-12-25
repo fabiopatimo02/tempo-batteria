@@ -301,14 +301,7 @@ final class Stima {
             let adesso = Date()
             storicoIngresso.append((adesso, ingresso))
             storicoIngresso.removeAll { adesso.timeIntervalSince($0.quando) > 5 * 60 }
-            let conCorrente = storicoIngresso.filter { $0.mW >= 500 }.count
-            let durata = adesso.timeIntervalSince(storicoIngresso.first?.quando ?? adesso)
-            if durata >= 60, conCorrente > 0, conCorrente < storicoIngresso.count {
-                let quota = Int((Double(conCorrente) / Double(storicoIngresso.count) * 100).rounded())
-                let media = storicoIngresso.map { $0.mW }.reduce(0, +) / Double(storicoIngresso.count)
-                let minuti = max(1, Int((durata / 60).rounded()))
-                r.intermittenza = "Va e viene: corrente per il \(quota)% del tempo negli ultimi \(minuti) min, in media \(watt(media, decimali: 1)) W"
-            }
+            r.intermittenza = vaEViene(storicoIngresso.map { ($0.quando.timeIntervalSince(adesso), $0.mW) })
         } else {
             storicoIngresso.removeAll()
         }
@@ -321,6 +314,17 @@ final class Stima {
             andamento.punti.removeAll()
         }
         return r
+    }
+
+    // letture = (secondi, milliwatt). Appena attaccato il caricatore parte da 0 W per qualche secondo: è normale,
+    // quindi si contano solo le letture da quando arriva corrente.
+    func vaEViene(_ letture: [(Double, Double)]) -> String? {
+        let v = Array(letture.drop { $0.1 < 500 })
+        guard let primo = v.first, let ultimo = v.last, ultimo.0 - primo.0 >= 60 else { return nil }
+        let con = v.filter { $0.1 >= 500 }.count
+        guard con < v.count else { return nil }
+        let quota = Int((Double(con) / Double(v.count) * 100).rounded()), media = v.map { $0.1 }.reduce(0, +) / Double(v.count)
+        return "Va e viene: corrente per il \(quota)% del tempo negli ultimi \(max(1, Int(((ultimo.0 - primo.0) / 60).rounded()))) min, in media \(watt(media, decimali: 1)) W"
     }
 
     // Il motivo per cui la batteria non carica: il segnale 0x1000000 è il limite deciso da macOS.
@@ -452,6 +456,10 @@ if CommandLine.arguments.contains("--prova-andamento") {
     prova("batteria calda", "calda", da: (45, 60, 12), a: (20, 35, 12), gradi: 41.4)
     prova("cambio piccolo a bassa potenza", "stabile", da: (8, 12, 4), a: (6, 10, 4))
     prova("Mac in stop a metà", "stabile", da: (45, 60, 12), a: (45, 60, 12), buco: true)
+    func va(_ nome: String, _ atteso: Bool, _ w: [Double]) { let r = Stima().vaEViene(w.enumerated().map { (Double($0.offset) * 10, $0.element * 1000) }); print((r != nil) == atteso ? "OK  " : "ERR ", nome, "→", r ?? "-") }
+    va("0 W appena attaccato: non va e viene", false, [0, 0] + Array(repeating: 60, count: 20))
+    va("si stacca davvero", true, Array(repeating: 60, count: 10) + [0, 0] + Array(repeating: 60, count: 5))
+    va("sempre senza corrente", false, Array(repeating: 0, count: 20))
     prova("poco dopo lo stop", "misurando", minuti: 6, da: (45, 60, 12), a: (20, 35, 12), buco: true)
     exit(0)
 }

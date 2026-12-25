@@ -112,7 +112,7 @@ APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 
 | Versione | Data | Cosa è arrivato |
 |---|---|---|
-| **1.5** | 25/12/2026 | Andamento della ricarica nel menu: in aumento, stabile o in calo, con il motivo |
+| **1.5** | 25/12/2026 | Andamento della ricarica nel menu: in aumento, stabile o in calo, con il motivo. Niente più falso "va e viene" appena attacchi il caricatore |
 | **1.4** | 25/12/2026 | Watt in verde durante il caricamento ottimizzato, con una riga nel menu |
 | **1.3** | 23/12/2026 | Anche l'autonomia è in carattere condensato, come i watt: occupa meno spazio |
 | **1.2** | 19/12/2026 | Watt in arancione, senza simboli, quando il caricatore non basta |
