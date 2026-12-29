@@ -187,6 +187,46 @@ enum AppAperte {
     }
 }
 
+// L'app che consuma di più: somma l'energia di tutti i suoi processi negli ultimi 1-2 minuti (il conto lo tiene macOS).
+// È l'energia del processore: quella della scheda grafica macOS non la divide per app.
+final class Consumi {
+    typealias Foto = (quando: TimeInterval, energia: [pid_t: UInt64])
+    var vecchia: Foto?, nuova: Foto?
+    static func energia(_ p: pid_t) -> UInt64? {
+        var u = rusage_info_v6()
+        let e = withUnsafeMutablePointer(to: &u) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(p, RUSAGE_INFO_V6, $0) } }
+        return e == 0 ? u.ri_energy_nj : nil
+    }
+    static func foto() -> Foto {
+        var v = [pid_t](repeating: 0, count: 4096); let n = proc_listallpids(&v, Int32(v.count * MemoryLayout<pid_t>.size))
+        var e: [pid_t: UInt64] = [:]; for p in v.prefix(Int(max(0, n))) { if let x = energia(p) { e[p] = x } }
+        return (ProcessInfo.processInfo.systemUptime, e)
+    }
+    /// Una volta al minuto, dal timer che c'è già.
+    func segna() { if let n = nuova, ProcessInfo.processInfo.systemUptime - n.quando < 60 { return }; vecchia = nuova; nuova = Self.foto() }
+
+    // Le pagine di Safari e i comandi lanciati da un'app sono processi a parte: macOS sa di chi sono.
+    static let padrone: (pid_t) -> pid_t = {
+        guard let s = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else { return { $0 } }
+        let f = unsafeBitCast(s, to: (@convention(c) (pid_t) -> pid_t).self); return { let q = f($0); return q > 0 ? q : $0 }
+    }()
+    static func app(_ p: pid_t) -> String? {
+        var b = [CChar](repeating: 0, count: 4096); guard proc_pidpath(p, &b, 4096) > 0 else { return nil }
+        let q = String(cString: b); return q.range(of: ".app/").map { String(q[..<$0.lowerBound]) + ".app" }
+    }
+    static func somma(_ a: Foto, _ b: Foto, app: (pid_t) -> String?) -> [(app: String, watt: Double)] {
+        let s = b.quando - a.quando; guard s > 0.5 else { return [] }
+        var t: [String: Double] = [:]
+        for (p, y) in b.energia { let x = a.energia[p] ?? 0; if y > x, let n = app(p) { t[n, default: 0] += Double(y - x) / 1e9 / s } }
+        return t.map { ($0.key, $0.value) }.sorted { $0.watt > $1.watt }
+    }
+    /// La prima, se consuma davvero qualcosa: sotto 0,05 W il Mac è tranquillo e la riga non serve.
+    func prima() -> (nome: String, percorso: String, watt: Double)? {
+        guard let a = vecchia ?? nuova, let x = Self.somma(a, Self.foto(), app: { Self.app(Self.padrone($0)) ?? Self.app($0) }).first, x.watt >= 0.05 else { return nil }
+        let n = FileManager.default.displayName(atPath: x.app); return (n.hasSuffix(".app") ? String(n.dropLast(4)) : n, x.app, x.watt)
+    }
+}
+
 struct Campione {
     let accumulato: Double   // AccumulatedSystemLoad
     let conteggio: Double    // SystemLoadAccumulatorCount
@@ -238,6 +278,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let titoloApp = NSMenuItem(title: "App aperta da più tempo", action: nil, keyEquivalent: "")
     let rigaApp = NSMenuItem(title: "", action: #selector(mostraApp), keyEquivalent: "")
     var appVecchia: NSRunningApplication?
+    let titoloConsuma = NSMenuItem(title: "App che consuma di più", action: nil, keyEquivalent: "")
+    let rigaConsuma = NSMenuItem(title: "", action: #selector(mostraConsuma), keyEquivalent: "")
+    let spazioConsuma = NSMenuItem.separator()
+    let consumi = Consumi()
     let uso = Uso()
     var timer: Timer?
     let stima = Stima()
@@ -264,6 +308,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(rigaUso)
         menu.addItem(rigaRisveglio)
         menu.addItem(.separator())
+        titoloConsuma.isEnabled = false; rigaConsuma.target = self
+        menu.addItem(titoloConsuma)
+        menu.addItem(rigaConsuma)
+        menu.addItem(spazioConsuma)
         menu.addItem(titoloApp)
         menu.addItem(rigaApp)
         menu.addItem(.separator())
@@ -282,8 +330,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Aggiorna ogni 10 secondi e subito quando si attacca/stacca l'alimentatore.
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            self?.update()
+            self?.update(); self?.consumi.segna()
         }
+        timer?.tolerance = 2      // macOS può unire questo risveglio ad altri
+        consumi.segna()
         let ctx = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
         if let src = IOPSNotificationCreateRunLoopSource({ ctx in
             guard let ctx else { return }
@@ -316,9 +366,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         imposta(rigaAndamento, r.andamento)
     }
 
-    // Queste due righe si calcolano solo quando apri il menu: da chiuso non costano niente.
+    // Uso e app si calcolano solo quando apri il menu: da chiuso non costano niente.
     func menuWillOpen(_ m: NSMenu) {
         mostraUso()
+        let c = consumi.prima()
+        for v in [titoloConsuma, rigaConsuma, spazioConsuma] { v.isHidden = c == nil }
+        if let c {
+            rigaConsuma.title = c.nome; rigaConsuma.representedObject = c.percorso; rigaConsuma.toolTip = "Clicca per aprire \(c.nome)"
+            let i = NSWorkspace.shared.icon(forFile: c.percorso).copy() as? NSImage; i?.size = NSSize(width: 20, height: 20); rigaConsuma.image = i; mostraIcona(rigaConsuma)
+        }
         let x = AppAperte.elenco().first
         titoloApp.isHidden = x == nil; rigaApp.isHidden = x == nil
         guard let x else { return }
@@ -327,6 +383,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func soloDaLeggere() {}
     @objc func mostraApp() { appVecchia?.activate() }
+    @objc func mostraConsuma() {
+        let p = rigaConsuma.representedObject as? String
+        NSWorkspace.shared.runningApplications.first { $0.bundleURL?.path == p }?.activate()
+    }
 
     func mostraUso() {
         imposta(rigaUso, uso.testo?.uso ?? "In uso: lo sto leggendo"); imposta(rigaRisveglio, uso.testo?.risveglio)
@@ -660,6 +720,9 @@ if CommandLine.arguments.contains("--prova-uso") {
     let nomi = ["hourglass", "gauge.with.dots.needle.50percent", "powerplug", "chart.line.uptrend.xyaxis", "exclamationmark.triangle", "laptopcomputer", "sunrise", "power", "xmark", "battery.100percent.bolt"] + [0, 25, 50, 75, 100].map { "battery.\($0)percent" }
     ok("icone tutte uguali", nomi.allSatisfy { simboloMenu($0)?.size == NSSize(width: 20, height: 20) }, "\(nomi.count) icone da 20 punti")
     let finta: AppAperte.App = ("Final Cut Pro", ora.addingTimeInterval(-9000), nil); ok("app e tempo", AppAperte.titolo(finta, ora: ora).string == "Final Cut Pro   2h 30m", AppAperte.titolo(finta, ora: ora).string)
+    let fa: Consumi.Foto = (0, [1: 1_000_000_000, 2: 5_000_000_000, 3: 0, 9: 9_000_000_000]), fb: Consumi.Foto = (10, [1: 11_000_000_000, 2: 25_000_000_000, 3: 15_000_000_000, 4: 10_000_000_000])
+    let sm = Consumi.somma(fa, fb, app: { [1: "A", 2: "B", 3: "A", 4: "A"][$0] }); ok("somma i processi della stessa app", sm.first?.app == "A" && abs(sm[0].watt - 3.5) < 0.001 && abs(sm[1].watt - 2) < 0.001, "\(sm)")
+    let cc = Consumi(); cc.segna(); let j0 = clock(); _ = Consumi.foto(); let j1 = clock(); Thread.sleep(forTimeInterval: 2); print("consuma di più adesso:", cc.prima().map { "\($0.nome) \(String(format: "%.2f", $0.watt)) W" } ?? "nessuna", String(format: "(lettura %.1f ms)", Double(j1 - j0) / 1000))
     let j = Date(), v = AppAperte.elenco(); print("app aperte adesso:", v.map { "\($0.nome) \(AppAperte.tempo($0))" }.joined(separator: ", "), String(format: "(%.1f ms)", Date().timeIntervalSince(j) * 1000))
     let i = Date(), d = Uso.dalRegistro(); print("dal registro di questo Mac:", d.map { Uso.riga(da: $0, stop: true).uso } ?? "-", String(format: "(%.1f s)", Date().timeIntervalSince(i)))
     exit(0)

@@ -119,7 +119,7 @@ APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 
 | Versione | Data | Cosa è arrivato |
 |---|---|---|
-| **1.8** | 29/12/2026 | Nel menu ogni dato ha la sua riga e la sua icona: autonomia, consumo medio, batteria o alimentatore, tempo in uso, ora in cui il Mac si è riattivato |
+| **1.8** | 29/12/2026 | Nel menu ogni dato ha la sua riga e la sua icona: autonomia, consumo medio, batteria o alimentatore, tempo in uso, ora in cui il Mac si è riattivato. C'è anche l'app che consuma di più |
 | **1.7.1** | 29/12/2026 | L'app aperta da più tempo ha la sua icona, come nel menu Batteria di macOS, e con un clic si apre. Oltre un giorno si leggono anche i minuti: `2g 10h 58m` |
 | **1.7** | 29/12/2026 | Nel menu, l'app aperta da più tempo. |
 | **1.6.1** | 29/12/2026 | Il tempo in uso è scritto come `2h 26m`, così non si confonde con un orario |
