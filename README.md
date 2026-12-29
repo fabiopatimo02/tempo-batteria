@@ -6,7 +6,7 @@
 
 **Quanto dura ancora il Mac, in ore e minuti, nella barra dei menu. Solo i numeri, senza icona. In carica, i watt che entrano.**
 
-![Versione](https://img.shields.io/badge/versione-1.6.1-0D8C9E)
+![Versione](https://img.shields.io/badge/versione-1.8-0D8C9E)
 ![macOS](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-AppKit-F05138?logo=swift&logoColor=white)
 ![Dipendenze](https://img.shields.io/badge/dipendenze-nessuna-2ea44f)
@@ -30,7 +30,8 @@
 | 🔁 **Va e viene** | Nel menu avvisa se il caricatore si stacca e riattacca da solo. |
 | 🔔 **Avvisi** | Un suono all'80%, e al 100% un altro suono con una voce. |
 | 🕑 **Tempo in uso** | Nel menu dice da quanto stai usando il Mac dopo l'ultimo stop, e a che ora l'hai riattivato. |
-| 📋 **Menu** | Tempo alla carica completa, percentuale, consumo medio, potenza del caricatore. |
+| 🗂️ **App aperta da più tempo** | Nel menu, l'icona e il nome dell'app che è aperta da più tempo, e da quanto. Con un clic si apre. |
+| 📋 **Menu** | Tempo alla carica completa, percentuale, consumo medio, potenza del caricatore: ogni voce ha la sua icona. |
 | 🪶 **Leggero** | Si aggiorna ogni 10 secondi e ridisegna solo se il testo cambia. |
 
 > [!NOTE]
@@ -61,7 +62,9 @@
 
 I watt alla batteria sono meno di quelli nella barra: il resto lo usa il Mac.
 
-**Tempo in uso (nel menu):** `In uso da 2h 2m · riattivato alle 2:23`. Riparte da zero a ogni stop. I risvegli brevi a schermo spento, che macOS fa da solo, non contano. Se il Mac non è mai andato in stop, conta da quando è acceso.
+**Tempo in uso (nel menu):** `In uso da 2h 2m` e, sotto, `Riattivato alle 2:23`. Riparte da zero a ogni stop. I risvegli brevi a schermo spento, che macOS fa da solo, non contano. Se il Mac non è mai andato in stop, conta da quando è acceso.
+
+**App aperta da più tempo (nel menu):** `Safari 2g 3h 29m`. Guarda solo le app con un'icona nel Dock, senza il Finder che è sempre aperto. Il tempo parte da quando l'hai aperta e comprende gli stop.
 
 ---
 
@@ -116,6 +119,9 @@ APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 
 | Versione | Data | Cosa è arrivato |
 |---|---|---|
+| **1.8** | 29/12/2026 | Nel menu ogni dato ha la sua riga e la sua icona: autonomia, consumo medio, batteria o alimentatore, tempo in uso, ora in cui il Mac si è riattivato |
+| **1.7.1** | 29/12/2026 | L'app aperta da più tempo ha la sua icona, come nel menu Batteria di macOS, e con un clic si apre. Oltre un giorno si leggono anche i minuti: `2g 10h 58m` |
+| **1.7** | 29/12/2026 | Nel menu, l'app aperta da più tempo. |
 | **1.6.1** | 29/12/2026 | Il tempo in uso è scritto come `2h 26m`, così non si confonde con un orario |
 | **1.6** | 29/12/2026 | Nel menu, da quanto il Mac è in uso dopo l'ultimo stop |
 | **1.5** | 25/12/2026 | Andamento della ricarica nel menu: in aumento, stabile o in calo, con il motivo. Niente più falso "va e viene" appena attacchi il caricatore |

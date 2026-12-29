@@ -12,7 +12,7 @@
 //
 // Clic sul testo: tempo alla carica completa (se in carica), autonomia stimata,
 // percentuale e consumo medio, dati del caricatore, da quanto il Mac è in uso
-// dopo l'ultimo stop, "Esci".
+// dopo l'ultimo stop, app aperta da più tempo, "Esci".
 
 import Cocoa
 import IOKit
@@ -51,7 +51,10 @@ struct Risultato {
     var potenza: String? = nil    // "19 W": se c'è, nella barra va questo al posto dell'autonomia
     var carica: String? = nil     // riga "Carica completa tra …", solo col caricatore
     var autonomia = "–:––"
-    var dettagli = ""
+    var dettagli: String? = nil   // solo se la batteria non si trova
+    var consumo: String? = nil    // riga "Consumo medio: 15,1 W"
+    var fonte = ""                // riga "A batteria · 55%"
+    var iconaFonte = "battery.50percent"
     var caricatore: String? = nil // riga sul caricatore, solo se attaccato
     var pct = 0
     var attaccato = false
@@ -142,13 +145,46 @@ final class Uso {
         return f.date(from: String(riga.prefix(25)))
     }
 
-    static func riga(da: Date, stop: Bool, ora: Date = Date()) -> String {
+    /// "26m", "2h 26m"; oltre un giorno "2g 10h 5m".
+    static func durata(_ m: Int) -> String {
+        (m >= 1440 ? "\(m / 1440)g " : "") + (m >= 60 ? "\(m % 1440 / 60)h " : "") + "\(m % 60)m"
+    }
+
+    static func riga(da: Date, stop: Bool, ora: Date = Date()) -> (uso: String, risveglio: String) {
         let m = max(0, Int(ora.timeIntervalSince(da) / 60)), f = DateFormatter(); f.locale = Locale(identifier: "it_IT")
         f.dateFormat = Calendar.current.isDate(da, inSameDayAs: ora) ? "'alle' H:mm" : "EEEE 'alle' H:mm"
         if ora.timeIntervalSince(da) > 6 * 86400 { f.dateFormat = "'il' d MMMM 'alle' H:mm" }
-        return "In uso da \(m >= 60 ? "\(m / 60)h " : "")\(m % 60)m · \(stop ? "riattivato" : "acceso") \(f.string(from: da))"
+        return ("In uso da \(durata(m))", (stop ? "Riattivato " : "Acceso ") + f.string(from: da))
     }
-    var testo: String? { pronto ? Self.riga(da: risveglio ?? Self.acceso, stop: risveglio != nil) : nil }
+    var testo: (uso: String, risveglio: String)? { pronto ? Self.riga(da: risveglio ?? Self.acceso, stop: risveglio != nil) : nil }
+}
+
+// L'app aperta da più tempo, tra quelle con un'icona nel Dock. Il Finder non conta: è sempre aperto.
+enum AppAperte {
+    static func inizio(_ pid: pid_t) -> Date? {
+        var i = proc_bsdinfo(); let n = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &i, n) == n else { return nil }
+        return Date(timeIntervalSince1970: Double(i.pbi_start_tvsec))
+    }
+    typealias App = (nome: String, da: Date, app: NSRunningApplication?)
+    static func elenco() -> [App] {
+        NSWorkspace.shared.runningApplications.compactMap { a in
+            guard a.activationPolicy == .regular, !a.isTerminated, a.bundleIdentifier != "com.apple.finder", let n = a.localizedName, let d = inizio(a.processIdentifier) ?? a.launchDate else { return nil }
+            return (n, d, a)
+        }.sorted { $0.da < $1.da }
+    }
+    static func tempo(_ x: App, ora: Date = Date()) -> String { Uso.durata(max(0, Int(ora.timeIntervalSince(x.da) / 60))) }
+
+    /// Come nel menu Batteria di macOS: icona, nome e, in grigio, da quanto è aperta.
+    static func titolo(_ x: App, ora: Date = Date()) -> NSAttributedString {
+        let f = NSFont.menuFont(ofSize: 0), t = NSMutableAttributedString(string: x.nome, attributes: [.font: f, .foregroundColor: NSColor.labelColor])
+        t.append(NSAttributedString(string: "   " + tempo(x, ora: ora), attributes: [.font: f, .foregroundColor: NSColor.secondaryLabelColor]))
+        return t
+    }
+    static func icona(_ x: App) -> NSImage? {
+        guard let i = x.app?.icon?.copy() as? NSImage else { return nil }
+        i.size = NSSize(width: 20, height: 20); return i
+    }
 }
 
 struct Campione {
@@ -157,16 +193,45 @@ struct Campione {
     let quando: Date
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+// Icona del menu: un cerchietto di 20 punti, uguale per tutte e grande come l'icona dell'app, col simbolo al centro.
+// Il simbolo si misura sul disegno vero, perché i margini di Apple cambiano da uno all'altro.
+func simboloTondo(_ nome: String) -> NSImage? {
+    // sui macOS più vecchi il nome delle batterie è senza "percent"
+    guard let i = (NSImage(systemSymbolName: nome, accessibilityDescription: nil) ?? NSImage(systemSymbolName: nome.replacingOccurrences(of: "percent", with: ""), accessibilityDescription: nil))?
+        .withSymbolConfiguration(.init(pointSize: 40, weight: .semibold)) else { return nil }
+    let L = 120
+    guard let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: L, pixelsHigh: L, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: L * 4, bitsPerPixel: 32), let d = r.bitmapData else { return nil }
+    NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: r)
+    i.draw(in: NSRect(origin: .zero, size: i.size)); NSGraphicsContext.restoreGraphicsState()
+    var sx = L, dx = 0, giu = L, su = 0
+    for y in 0..<L { for x in 0..<L where d[(y * L + x) * 4 + 3] > 25 { sx = min(sx, x); dx = max(dx, x + 1); giu = min(giu, L - y - 1); su = max(su, L - y) } }
+    guard dx > sx else { return nil }
+    let e = NSRect(x: sx, y: giu, width: dx - sx, height: su - giu), z = min(12.5 / e.width, 11 / e.height), w = e.width * z, h = e.height * z
+    let img = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { _ in
+        NSColor.black.withAlphaComponent(0.16).setFill(); NSBezierPath(ovalIn: NSRect(x: 0, y: 0, width: 20, height: 20)).fill()
+        i.draw(in: NSRect(x: 10 - w / 2, y: 10 - h / 2, width: w, height: h), from: e, operation: .sourceOver, fraction: 1); return true
+    }
+    img.isTemplate = true      // prende da solo il colore del testo, col tema chiaro e scuro
+    return img
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let menu = NSMenu()
     let rigaCarica = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaAutonomia = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaDettagli = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let rigaConsumo = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let rigaFonte = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let rigaRisveglio = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaCaricatore = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaIntermittenza = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaAndamento = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaUso = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let titoloApp = NSMenuItem(title: "App aperta da più tempo", action: nil, keyEquivalent: "")
+    let rigaApp = NSMenuItem(title: "", action: #selector(mostraApp), keyEquivalent: "")
+    var appVecchia: NSRunningApplication?
     let uso = Uso()
     var timer: Timer?
     let stima = Stima()
@@ -175,25 +240,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var disegnato = ""            // testo e colore già in barra
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        rigaCarica.isEnabled = false
-        rigaAutonomia.isEnabled = false
-        rigaDettagli.isEnabled = false
-        rigaCaricatore.isEnabled = false
-        rigaIntermittenza.isEnabled = false
-        rigaAndamento.isEnabled = false
-        rigaUso.isEnabled = false
+        // Righe solo da leggere, ma a colore pieno: spente, le icone quasi non si vedrebbero.
+        for v in [rigaCarica, rigaAndamento, rigaAutonomia, rigaDettagli, rigaConsumo, rigaFonte, rigaCaricatore, rigaIntermittenza, rigaUso, rigaRisveglio] {
+            v.target = self; v.action = #selector(soloDaLeggere)
+        }
+        titoloApp.isEnabled = false
+        rigaApp.target = self
         menu.addItem(rigaCarica)
         menu.addItem(rigaAndamento)
         menu.addItem(rigaAutonomia)
         menu.addItem(rigaDettagli)
+        menu.addItem(rigaConsumo)
+        menu.addItem(rigaFonte)
         menu.addItem(rigaCaricatore)
         menu.addItem(rigaIntermittenza)
         menu.addItem(.separator())
         menu.addItem(rigaUso)
+        menu.addItem(rigaRisveglio)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Esci da Tempo Batteria",
-                                action: #selector(NSApplication.terminate(_:)),
-                                keyEquivalent: "q"))
+        menu.addItem(titoloApp)
+        menu.addItem(rigaApp)
+        menu.addItem(.separator())
+        let esci = NSMenuItem(title: "Esci da Tempo Batteria", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        metti("xmark", esci)
+        menu.addItem(esci)
+        for (v, n) in [(rigaCarica, "battery.100percent.bolt"), (rigaAndamento, "chart.line.uptrend.xyaxis"), (rigaAutonomia, "hourglass"), (rigaConsumo, "gauge.with.dots.needle.50percent"),
+                       (rigaCaricatore, "powerplug"), (rigaIntermittenza, "exclamationmark.triangle"), (rigaUso, "laptopcomputer")] { metti(n, v) }
+        menu.delegate = self
         item.menu = menu
         update()
         uso.avvia { [weak self] in self?.mostraUso() }
@@ -227,15 +300,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if chiave != disegnato { disegnato = chiave; item.button?.attributedTitle = testo }
         let riga = "Autonomia stimata: \(r.autonomia)"
         if rigaAutonomia.title != riga { rigaAutonomia.title = riga }
-        if rigaDettagli.title != r.dettagli { rigaDettagli.title = r.dettagli }
+        imposta(rigaDettagli, r.dettagli)
+        imposta(rigaConsumo, r.consumo)
+        imposta(rigaFonte, r.fonte.isEmpty ? nil : r.fonte)
+        metti(r.iconaFonte, rigaFonte)
         imposta(rigaCarica, r.carica)
         imposta(rigaCaricatore, r.caricatore)
         imposta(rigaIntermittenza, r.intermittenza)
         imposta(rigaAndamento, r.andamento)
-        mostraUso()
     }
 
-    func mostraUso() { imposta(rigaUso, uso.testo ?? "In uso: lo sto leggendo") }
+    // Queste due righe si calcolano solo quando apri il menu: da chiuso non costano niente.
+    func menuWillOpen(_ m: NSMenu) {
+        mostraUso()
+        let x = AppAperte.elenco().first
+        titoloApp.isHidden = x == nil; rigaApp.isHidden = x == nil
+        guard let x else { return }
+        rigaApp.attributedTitle = AppAperte.titolo(x); rigaApp.image = AppAperte.icona(x); appVecchia = x.app
+        rigaApp.toolTip = "Clicca per aprire \(x.nome)"
+    }
+    @objc func soloDaLeggere() {}
+    @objc func mostraApp() { appVecchia?.activate() }
+
+    func mostraUso() {
+        imposta(rigaUso, uso.testo?.uso ?? "In uso: lo sto leggendo"); imposta(rigaRisveglio, uso.testo?.risveglio)
+        metti(uso.risveglio == nil ? "power" : "sunrise", rigaRisveglio)      // acceso, o riattivato dopo uno stop
+    }
+
+    // Simbolo davanti alla riga, ridisegnato solo se cambia.
+    func metti(_ nome: String, _ v: NSMenuItem) {
+        guard v.representedObject as? String != nome else { return }
+        v.representedObject = nome
+        v.image = simboloTondo(nome)
+    }
 
     // Riga del menu facoltativa: nascosta se non c'è niente da dire.
     func imposta(_ voce: NSMenuItem, _ testo: String?) {
@@ -317,13 +414,13 @@ final class Stima {
         r.pieno = pieno
         let energia = mAh * mV / 1000        // milliwattora rimasti
 
-        r.dettagli = "Batteria \(pct)%"
+        r.fonte = (attaccato ? (inCarica ? "In carica" : "Con l'alimentatore") : "A batteria") + " · \(pct)%"
+        r.iconaFonte = attaccato ? (inCarica ? "battery.100percent.bolt" : "powerplug") : "battery.\(pct >= 88 ? 100 : pct >= 63 ? 75 : pct >= 38 ? 50 : pct >= 13 ? 25 : 0)percent"
         if let mW = consumoMedio(tele), energia > 0 {
             let minuti = min(Int((energia / mW * 60).rounded()), 99 * 60 + 59)
             r.autonomia = hm(minuti)
-            r.dettagli += " · consumo medio \(watt(mW, decimali: 1)) W"
+            r.consumo = "Consumo medio: \(watt(mW, decimali: 1)) W"
         }
-        r.dettagli += attaccato ? (inCarica ? " · in carica" : " · alimentatore") : " · a batteria"
 
         // Col caricatore attaccato: potenza in ingresso (milliwatt) e tempo alla carica completa.
         let ingresso = numero(tele["SystemPowerIn"]) ?? 0
@@ -547,13 +644,18 @@ if let i = CommandLine.arguments.firstIndex(of: "--osserva"), i + 1 < CommandLin
 if CommandLine.arguments.contains("--prova-uso") {
     func ok(_ n: String, _ b: Bool, _ v: String) { print(b ? "OK  " : "ERR ", n, "→", v) }
     let c = Calendar.current, ora = c.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 4, minute: 25))!
-    func t(_ s: Double, _ stop: Bool = true) -> String { Uso.riga(da: ora.addingTimeInterval(-s), stop: stop, ora: ora) }
-    ok("stesso giorno", t(7320) == "In uso da 2h 2m · riattivato alle 2:23", t(7320))
+    func t(_ s: Double, _ stop: Bool = true) -> String { let x = Uso.riga(da: ora.addingTimeInterval(-s), stop: stop, ora: ora); return x.uso + " · " + x.risveglio }
+    ok("stesso giorno", t(7320) == "In uso da 2h 2m · Riattivato alle 2:23", t(7320))
     ok("appena sveglio", t(20).hasPrefix("In uso da 0m"), t(20)); ok("orologio spostato indietro", t(-300).hasPrefix("In uso da 0m"), t(-300))
-    ok("ieri", t(30000) == "In uso da 8h 20m · riattivato lunedì alle 20:05", t(30000))
-    ok("mai in stop", t(7320, false) == "In uso da 2h 2m · acceso alle 2:23", t(7320, false)); ok("una settimana", t(8 * 86400).contains("21 dicembre"), t(8 * 86400))
+    ok("ieri", t(30000) == "In uso da 8h 20m · Riattivato lunedì alle 20:05", t(30000))
+    ok("mai in stop", t(7320, false) == "In uso da 2h 2m · Acceso alle 2:23", t(7320, false)); ok("una settimana", t(8 * 86400).contains("21 dicembre"), t(8 * 86400))
     ok("riga del registro", Uso.data("2026-12-29 02:23:39 +0100 Wake   ")?.timeIntervalSince1970 == 1798507419, "\(Uso.data("2026-12-29 02:23:39 +0100 Wake   ")?.timeIntervalSince1970 ?? 0)")
-    let i = Date(), d = Uso.dalRegistro(); print("dal registro di questo Mac:", d.map { Uso.riga(da: $0, stop: true) } ?? "-", String(format: "(%.1f s)", Date().timeIntervalSince(i)))
+    ok("durate", [0, 26, 146, 1439, 1440, 3490].map(Uso.durata) == ["0m", "26m", "2h 26m", "23h 59m", "1g 0h 0m", "2g 10h 10m"], [0, 26, 146, 1439, 1440, 3490].map(Uso.durata).joined(separator: ", "))
+    let nomi = ["hourglass", "gauge.with.dots.needle.50percent", "powerplug", "chart.line.uptrend.xyaxis", "exclamationmark.triangle", "laptopcomputer", "sunrise", "power", "xmark", "battery.100percent.bolt"] + [0, 25, 50, 75, 100].map { "battery.\($0)percent" }
+    ok("icone tutte uguali", nomi.allSatisfy { simboloTondo($0)?.size == NSSize(width: 20, height: 20) }, "\(nomi.count) icone da 20 punti")
+    let finta: AppAperte.App = ("Final Cut Pro", ora.addingTimeInterval(-9000), nil); ok("app e tempo", AppAperte.titolo(finta, ora: ora).string == "Final Cut Pro   2h 30m", AppAperte.titolo(finta, ora: ora).string)
+    let j = Date(), v = AppAperte.elenco(); print("app aperte adesso:", v.map { "\($0.nome) \(AppAperte.tempo($0))" }.joined(separator: ", "), String(format: "(%.1f ms)", Date().timeIntervalSince(j) * 1000))
+    let i = Date(), d = Uso.dalRegistro(); print("dal registro di questo Mac:", d.map { Uso.riga(da: $0, stop: true).uso } ?? "-", String(format: "(%.1f s)", Date().timeIntervalSince(i)))
     exit(0)
 }
 
@@ -564,7 +666,7 @@ if CommandLine.arguments.contains("--stampa") {
     if let c = r.andamento { print("  \(c)") }
     print("  Temperatura batteria: \(Stima().gradiBatteria())°")
     print("  Autonomia stimata: \(r.autonomia)")
-    print("  \(r.dettagli)")
+    for c in [r.dettagli, r.consumo, r.fonte].compactMap({ $0 }) { print("  \(c)") }
     if let c = r.caricatore { print("  \(c)") }
     if let c = r.intermittenza { print("  \(c)") }
     exit(0)
