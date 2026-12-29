@@ -26,7 +26,7 @@
 | 🔌 **Potenza in ingresso** | Col caricatore attaccato mostra i watt che entrano davvero. |
 | 🟢 **Caricamento ottimizzato** | I watt diventano verdi quando macOS mette in pausa la carica per proteggere la batteria. |
 | 🟠 **Caricatore che non basta** | I watt diventano arancioni se la batteria cala anche in carica. |
-| 📈 **Andamento della ricarica** | Nel menu dice se la ricarica è in aumento, stabile o in calo, e prova a spiegare perché cala. |
+| 📈 **Andamento della ricarica** | Nel menu dice se la ricarica è in aumento, stabile, in calo o ferma, e prova a spiegare perché cala. |
 | 🔁 **Va e viene** | Nel menu avvisa se il caricatore si stacca e riattacca da solo. |
 | 🔔 **Avvisi** | Un suono all'80%, e al 100% un altro suono con una voce. |
 | 🕑 **Tempo in uso** | Nel menu dice da quanto stai usando il Mac dopo l'ultimo stop, e a che ora l'hai riattivato. |
@@ -51,13 +51,20 @@
 | `19 W` arancione | Il caricatore **non basta**: la batteria cala lo stesso |
 | `0 W` | Il caricatore è attaccato ma non dà corrente |
 
-**Andamento della ricarica (nel menu):** confronta la potenza che entra nella batteria adesso con quella di qualche minuto fa, fino a 10. Nei primi 4 minuti scrive "lo sto misurando".
+**Nel menu** i watt che entrano, il caricatore e l'andamento della ricarica hanno ognuno la sua riga e la sua icona. L'andamento è una riga sola: qui sotto si vede nelle sue tre versioni, con valori d'esempio.
+
+<img src="immagini/menu.png" alt="Le righe del menu con le loro icone" width="420">
+
+**Andamento della ricarica:** confronta la potenza che entra nella batteria adesso con quella di qualche minuto fa, fino a 10. Nei primi 4 minuti scrive "lo sto misurando".
 
 | Nel menu | Significato |
 |---|---|
 | `Ricarica in aumento: 27 → 44 W alla batteria` | La ricarica si sta potenziando |
 | `Ricarica stabile: 45 W alla batteria` | Nessun cambiamento importante |
 | `Ricarica in calo: 43 → 24 W alla batteria · normale sopra l'80%` | Il Mac rallenta da solo per proteggere la batteria |
+| `Ricarica ferma all'80%` | Il caricatore è attaccato, ma la batteria non si sta caricando |
+| `Ricarica assente: la batteria cala` | Il caricatore non basta |
+| `Ricarica finita` | Batteria al 100% |
 | `… · batteria calda`, `il Mac consuma di più`, `arriva meno corrente` | Il motivo più probabile del calo sotto l'80% |
 
 I watt alla batteria sono meno di quelli nella barra: il resto lo usa il Mac.
@@ -119,7 +126,7 @@ APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 
 | Versione | Data | Cosa è arrivato |
 |---|---|---|
-| **1.8** | 29/12/2026 | Nel menu ogni dato ha la sua riga e la sua icona: autonomia, consumo medio, batteria o alimentatore, tempo in uso, ora in cui il Mac si è riattivato. C'è anche l'app che consuma di più |
+| **1.8** | 29/12/2026 | Nel menu ogni dato ha la sua riga e la sua icona: autonomia, consumo medio, batteria o alimentatore, tempo in uso, ora in cui il Mac si è riattivato. C'è anche l'app che consuma di più. Watt che entrano, caricatore e andamento della ricarica sono tre righe separate, e l'andamento si vede sempre col caricatore attaccato |
 | **1.7.1** | 29/12/2026 | L'app aperta da più tempo ha la sua icona, come nel menu Batteria di macOS, e con un clic si apre. Oltre un giorno si leggono anche i minuti: `2g 10h 58m` |
 | **1.7** | 29/12/2026 | Nel menu, l'app aperta da più tempo. |
 | **1.6.1** | 29/12/2026 | Il tempo in uso è scritto come `2h 26m`, così non si confonde con un orario |

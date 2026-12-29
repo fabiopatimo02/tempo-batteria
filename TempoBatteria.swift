@@ -55,14 +55,16 @@ struct Risultato {
     var consumo: String? = nil    // riga "Consumo medio: 15,1 W"
     var fonte = ""                // riga "A batteria · 55%"
     var iconaFonte = "battery.50percent"
-    var caricatore: String? = nil // riga sul caricatore, solo se attaccato
+    var entrano: String? = nil    // riga "Entrano 48,3 W", solo se attaccato
+    var caricatore: String? = nil // riga "Caricatore da 96 W", solo se attaccato
     var pct = 0
     var attaccato = false
     var pieno = false
     var siScarica = false         // caricatore attaccato ma la batteria cala: watt in arancione
     var ottimizzato = false       // il Mac tiene ferma la carica apposta (caricamento ottimizzato o limite di carica): watt in verde
     var intermittenza: String? = nil // riga "il caricatore va e viene", se succede
-    var andamento: String? = nil     // riga "Ricarica in aumento / stabile / in calo", solo mentre carica
+    var andamento: String? = nil     // riga "Ricarica in aumento / stabile / in calo / ferma", solo col caricatore
+    var iconaAndamento = "chart.line.flattrend.xyaxis"
 }
 
 // Andamento della ricarica: quanta potenza entra nella batteria adesso rispetto a qualche minuto fa.
@@ -271,6 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let rigaConsumo = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaFonte = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaRisveglio = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let rigaEntrano = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaCaricatore = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaIntermittenza = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaAndamento = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -291,18 +294,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Righe solo da leggere, ma a colore pieno: spente, le icone quasi non si vedrebbero.
-        for v in [rigaCarica, rigaAndamento, rigaAutonomia, rigaDettagli, rigaConsumo, rigaFonte, rigaCaricatore, rigaIntermittenza, rigaUso, rigaRisveglio] {
+        for v in [rigaCarica, rigaAndamento, rigaAutonomia, rigaDettagli, rigaConsumo, rigaFonte, rigaEntrano, rigaCaricatore, rigaIntermittenza, rigaUso, rigaRisveglio] {
             v.target = self; v.action = #selector(soloDaLeggere)
         }
         titoloApp.isEnabled = false
         rigaApp.target = self
         menu.addItem(rigaCarica)
-        menu.addItem(rigaAndamento)
         menu.addItem(rigaAutonomia)
         menu.addItem(rigaDettagli)
         menu.addItem(rigaConsumo)
         menu.addItem(rigaFonte)
+        menu.addItem(rigaEntrano)
         menu.addItem(rigaCaricatore)
+        menu.addItem(rigaAndamento)
         menu.addItem(rigaIntermittenza)
         menu.addItem(.separator())
         menu.addItem(rigaUso)
@@ -318,8 +322,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let esci = NSMenuItem(title: "Esci da Tempo Batteria", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         metti("xmark", esci)
         menu.addItem(esci)
-        for (v, n) in [(rigaCarica, "battery.100percent.bolt"), (rigaAndamento, "chart.line.uptrend.xyaxis"), (rigaAutonomia, "hourglass"), (rigaConsumo, "gauge.with.dots.needle.50percent"),
-                       (rigaCaricatore, "powerplug"), (rigaIntermittenza, "exclamationmark.triangle"), (rigaUso, "laptopcomputer")] { metti(n, v) }
+        for (v, n) in [(rigaCarica, "battery.100percent.bolt"), (rigaAutonomia, "hourglass"), (rigaConsumo, "gauge.with.dots.needle.50percent"),
+                       (rigaEntrano, "bolt"), (rigaCaricatore, "powerplug"), (rigaIntermittenza, "exclamationmark.triangle"), (rigaUso, "laptopcomputer")] { metti(n, v) }
         menu.delegate = self
         item.menu = menu
         update()
@@ -361,9 +365,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         imposta(rigaFonte, r.fonte.isEmpty ? nil : r.fonte)
         metti(r.iconaFonte, rigaFonte)
         imposta(rigaCarica, r.carica)
+        imposta(rigaEntrano, r.entrano)
         imposta(rigaCaricatore, r.caricatore)
         imposta(rigaIntermittenza, r.intermittenza)
         imposta(rigaAndamento, r.andamento)
+        // su macOS 13 la linea piatta può mancare
+        metti(NSImage(systemSymbolName: r.iconaAndamento, accessibilityDescription: nil) == nil ? "chart.xyaxis.line" : r.iconaAndamento, rigaAndamento)
     }
 
     // Uso e app si calcolano solo quando apri il menu: da chiuso non costano niente.
@@ -481,7 +488,7 @@ final class Stima {
         let energia = mAh * mV / 1000        // milliwattora rimasti
 
         r.fonte = (attaccato ? (inCarica ? "In carica" : "Con l'alimentatore") : "A batteria") + " · \(pct)%"
-        r.iconaFonte = attaccato ? (inCarica ? "battery.100percent.bolt" : "powerplug") : "battery.\(pct >= 88 ? 100 : pct >= 63 ? 75 : pct >= 38 ? 50 : pct >= 13 ? 25 : 0)percent"
+        r.iconaFonte = "battery.\(pct >= 88 ? 100 : pct >= 63 ? 75 : pct >= 38 ? 50 : pct >= 13 ? 25 : 0)percent"
         if let mW = consumoMedio(tele), energia > 0 {
             let minuti = min(Int((energia / mW * 60).rounded()), 99 * 60 + 59)
             r.autonomia = hm(minuti)
@@ -497,7 +504,7 @@ final class Stima {
         if let n = p["Amperage"] as? NSNumber { corrente = Double(Int64(bitPattern: n.uint64Value)) }
         r.siScarica = attaccato && !pieno && pct < 100 && (corrente < -50 || consumoOra > ingresso + 1000)
         let nominale = numero((p["AdapterDetails"] as? [String: Any])?["Watts"]) ?? 0
-        let daCaricatore = nominale > 0 ? "caricatore da \(Int(nominale)) W" : "caricatore attaccato"
+        let daCaricatore = nominale > 0 ? "Caricatore da \(Int(nominale)) W" : "Caricatore attaccato"
         if attaccato {
             // Il valore vero di adesso: se il caricatore non dà corrente, è 0 W.
             r.potenza = "\(watt(ingresso, decimali: 0)) W"
@@ -518,13 +525,8 @@ final class Stima {
             } else {
                 r.carica = "Carica completa: sto calcolando"
             }
-            var riga = "Entrano \(watt(ingresso, decimali: 1)) W · \(daCaricatore)"
-            if !daCorrente {
-                riga += " · ora non dà corrente"
-            } else if consumoOra > ingresso + 1000 {
-                riga += " · non basta: la batteria cala"
-            }
-            r.caricatore = riga
+            r.entrano = "Entrano \(watt(ingresso, decimali: 1)) W"
+            r.caricatore = daCaricatore + (!daCorrente ? " · ora non dà corrente" : consumoOra > ingresso + 1000 ? " · non basta" : "")
 
             // Il caricatore va e viene? Guardo gli ultimi 5 minuti.
             let adesso = Date()
@@ -541,6 +543,10 @@ final class Stima {
             if r.intermittenza == nil { r.andamento = andamento.riga(pct: pct, gradi: gradiBatteria) }
         } else {
             andamento.punti.removeAll()
+            if attaccato { r.andamento = r.siScarica ? "Ricarica assente: la batteria cala" : pieno || pct >= 100 ? "Ricarica finita" : "Ricarica ferma \([1, 8, 11].contains(pct) || (80...89).contains(pct) ? "all'" : "al ")\(pct)%" }
+        }
+        if let t = r.andamento {
+            r.iconaAndamento = t.contains("in aumento") ? "chart.line.uptrend.xyaxis" : t.contains("in calo") || t.contains("cala") ? "chart.line.downtrend.xyaxis" : "chart.line.flattrend.xyaxis"
         }
         return r
     }
@@ -728,15 +734,30 @@ if CommandLine.arguments.contains("--prova-uso") {
     exit(0)
 }
 
+// Prova grafica delle righe del menu, con le icone vere: --anteprima-menu file.png
+if let i = CommandLine.arguments.firstIndex(of: "--anteprima-menu"), i + 1 < CommandLine.arguments.count {
+    let v = [("battery.100percent.bolt", "Carica completa tra 0:42"), ("hourglass", "Autonomia stimata: 5:10"), ("gauge.with.dots.needle.50percent", "Consumo medio: 15,1 W"), ("battery.75percent", "In carica · 68%"),
+             ("bolt", "Entrano 48,3 W"), ("powerplug", "Caricatore da 96 W"), ("chart.line.uptrend.xyaxis", "Ricarica in aumento: 21 → 33 W alla batteria"), ("chart.line.flattrend.xyaxis", "Ricarica stabile: 33 W alla batteria"), ("chart.line.downtrend.xyaxis", "Ricarica in calo: 33 → 12 W alla batteria")]
+    let img = NSImage(size: NSSize(width: 340, height: CGFloat(v.count) * 26 + 16), flipped: true) { q in
+        NSColor(white: 0.16, alpha: 1).setFill(); q.fill()
+        for (k, x) in v.enumerated() { let y = 8 + CGFloat(k) * 26
+            if let s = simboloMenu(x.0) { let t = NSImage(size: s.size, flipped: false) { z in s.draw(in: z); NSColor.white.set(); z.fill(using: .sourceAtop); return true }; t.draw(in: NSRect(x: 12, y: y + 3, width: 20, height: 20), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil) } else { print("manca", x.0) }
+            (x.1 as NSString).draw(at: NSPoint(x: 40, y: y + 5), withAttributes: [.font: NSFont.menuFont(ofSize: 13), .foregroundColor: NSColor.white]) }
+        return true }
+    if let b = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(img.size.width) * 2, pixelsHigh: Int(img.size.height) * 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
+        b.size = img.size; NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: b); img.draw(in: NSRect(origin: .zero, size: img.size)); NSGraphicsContext.restoreGraphicsState()
+        try? b.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])) }
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--stampa") {
     let r = Stima().calcola()
     print(titoloBarra(r).string)
     if let c = r.carica { print("  \(c)") }
-    if let c = r.andamento { print("  \(c)") }
     print("  Temperatura batteria: \(Stima().gradiBatteria())°")
     print("  Autonomia stimata: \(r.autonomia)")
     for c in [r.dettagli, r.consumo, r.fonte].compactMap({ $0 }) { print("  \(c)") }
-    if let c = r.caricatore { print("  \(c)") }
+    for c in [r.entrano, r.caricatore, r.andamento].compactMap({ $0 }) { print("  \(c)") }
     if let c = r.intermittenza { print("  \(c)") }
     exit(0)
 }
