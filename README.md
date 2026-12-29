@@ -6,7 +6,7 @@
 
 **Quanto dura ancora il Mac, in ore e minuti, nella barra dei menu. Solo i numeri, senza icona. In carica, i watt che entrano.**
 
-![Versione](https://img.shields.io/badge/versione-1.6-0D8C9E)
+![Versione](https://img.shields.io/badge/versione-1.6.1-0D8C9E)
 ![macOS](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-AppKit-F05138?logo=swift&logoColor=white)
 ![Dipendenze](https://img.shields.io/badge/dipendenze-nessuna-2ea44f)
@@ -61,7 +61,7 @@
 
 I watt alla batteria sono meno di quelli nella barra: il resto lo usa il Mac.
 
-**Tempo in uso (nel menu):** `In uso da 2:02 · riattivato alle 2:23`. Riparte da zero a ogni stop. I risvegli brevi a schermo spento, che macOS fa da solo, non contano. Se il Mac non è mai andato in stop, conta da quando è acceso.
+**Tempo in uso (nel menu):** `In uso da 2h 2m · riattivato alle 2:23`. Riparte da zero a ogni stop. I risvegli brevi a schermo spento, che macOS fa da solo, non contano. Se il Mac non è mai andato in stop, conta da quando è acceso.
 
 ---
 
@@ -116,6 +116,7 @@ APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 
 | Versione | Data | Cosa è arrivato |
 |---|---|---|
+| **1.6.1** | 29/12/2026 | Il tempo in uso è scritto come `2h 26m`, così non si confonde con un orario |
 | **1.6** | 29/12/2026 | Nel menu, da quanto il Mac è in uso dopo l'ultimo stop |
 | **1.5** | 25/12/2026 | Andamento della ricarica nel menu: in aumento, stabile o in calo, con il motivo. Niente più falso "va e viene" appena attacchi il caricatore |
 | **1.4** | 25/12/2026 | Watt in verde durante il caricamento ottimizzato, con una riga nel menu |

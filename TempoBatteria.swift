@@ -146,7 +146,7 @@ final class Uso {
         let m = max(0, Int(ora.timeIntervalSince(da) / 60)), f = DateFormatter(); f.locale = Locale(identifier: "it_IT")
         f.dateFormat = Calendar.current.isDate(da, inSameDayAs: ora) ? "'alle' H:mm" : "EEEE 'alle' H:mm"
         if ora.timeIntervalSince(da) > 6 * 86400 { f.dateFormat = "'il' d MMMM 'alle' H:mm" }
-        return "In uso da \(m / 60):\(String(format: "%02d", m % 60)) · \(stop ? "riattivato" : "acceso") \(f.string(from: da))"
+        return "In uso da \(m >= 60 ? "\(m / 60)h " : "")\(m % 60)m · \(stop ? "riattivato" : "acceso") \(f.string(from: da))"
     }
     var testo: String? { pronto ? Self.riga(da: risveglio ?? Self.acceso, stop: risveglio != nil) : nil }
 }
@@ -548,10 +548,10 @@ if CommandLine.arguments.contains("--prova-uso") {
     func ok(_ n: String, _ b: Bool, _ v: String) { print(b ? "OK  " : "ERR ", n, "→", v) }
     let c = Calendar.current, ora = c.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 4, minute: 25))!
     func t(_ s: Double, _ stop: Bool = true) -> String { Uso.riga(da: ora.addingTimeInterval(-s), stop: stop, ora: ora) }
-    ok("stesso giorno", t(7320) == "In uso da 2:02 · riattivato alle 2:23", t(7320))
-    ok("appena sveglio", t(20).hasPrefix("In uso da 0:00"), t(20)); ok("orologio spostato indietro", t(-300).hasPrefix("In uso da 0:00"), t(-300))
-    ok("ieri", t(30000) == "In uso da 8:20 · riattivato lunedì alle 20:05", t(30000))
-    ok("mai in stop", t(7320, false) == "In uso da 2:02 · acceso alle 2:23", t(7320, false)); ok("una settimana", t(8 * 86400).contains("21 dicembre"), t(8 * 86400))
+    ok("stesso giorno", t(7320) == "In uso da 2h 2m · riattivato alle 2:23", t(7320))
+    ok("appena sveglio", t(20).hasPrefix("In uso da 0m"), t(20)); ok("orologio spostato indietro", t(-300).hasPrefix("In uso da 0m"), t(-300))
+    ok("ieri", t(30000) == "In uso da 8h 20m · riattivato lunedì alle 20:05", t(30000))
+    ok("mai in stop", t(7320, false) == "In uso da 2h 2m · acceso alle 2:23", t(7320, false)); ok("una settimana", t(8 * 86400).contains("21 dicembre"), t(8 * 86400))
     ok("riga del registro", Uso.data("2026-12-29 02:23:39 +0100 Wake   ")?.timeIntervalSince1970 == 1798507419, "\(Uso.data("2026-12-29 02:23:39 +0100 Wake   ")?.timeIntervalSince1970 ?? 0)")
     let i = Date(), d = Uso.dalRegistro(); print("dal registro di questo Mac:", d.map { Uso.riga(da: $0, stop: true) } ?? "-", String(format: "(%.1f s)", Date().timeIntervalSince(i)))
     exit(0)
