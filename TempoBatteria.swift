@@ -193,12 +193,19 @@ struct Campione {
     let quando: Date
 }
 
-// Icona del menu: un cerchietto di 20 punti, uguale per tutte e grande come l'icona dell'app, col simbolo al centro.
+// Da macOS 27 le icone nei menu sono nascoste, se l'app non chiede di mostrarle (preferredImageVisibility = visibile).
+// Chiesto per nome, così si compila anche con gli strumenti dei macOS precedenti, dove non serve.
+func mostraIcona(_ v: NSMenuItem) {
+    if v.responds(to: NSSelectorFromString("setPreferredImageVisibility:")) { v.setValue(1, forKey: "preferredImageVisibility") }
+}
+
+// Icona del menu: un riquadro di 20 punti, come l'icona dell'app, col simbolo al centro.
+// La grandezza segue l'area del simbolo: così quelli larghi e quelli alti sembrano grandi uguali.
 // Il simbolo si misura sul disegno vero, perché i margini di Apple cambiano da uno all'altro.
-func simboloTondo(_ nome: String) -> NSImage? {
+func simboloMenu(_ nome: String) -> NSImage? {
     // sui macOS più vecchi il nome delle batterie è senza "percent"
     guard let i = (NSImage(systemSymbolName: nome, accessibilityDescription: nil) ?? NSImage(systemSymbolName: nome.replacingOccurrences(of: "percent", with: ""), accessibilityDescription: nil))?
-        .withSymbolConfiguration(.init(pointSize: 40, weight: .semibold)) else { return nil }
+        .withSymbolConfiguration(.init(pointSize: 40, weight: .medium)) else { return nil }
     let L = 120
     guard let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: L, pixelsHigh: L, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                    colorSpaceName: .deviceRGB, bytesPerRow: L * 4, bitsPerPixel: 32), let d = r.bitmapData else { return nil }
@@ -207,9 +214,8 @@ func simboloTondo(_ nome: String) -> NSImage? {
     var sx = L, dx = 0, giu = L, su = 0
     for y in 0..<L { for x in 0..<L where d[(y * L + x) * 4 + 3] > 25 { sx = min(sx, x); dx = max(dx, x + 1); giu = min(giu, L - y - 1); su = max(su, L - y) } }
     guard dx > sx else { return nil }
-    let e = NSRect(x: sx, y: giu, width: dx - sx, height: su - giu), z = min(12.5 / e.width, 11 / e.height), w = e.width * z, h = e.height * z
+    let e = NSRect(x: sx, y: giu, width: dx - sx, height: su - giu), z = min(14 / (e.width * e.height).squareRoot(), 19 / e.width, 16 / e.height), w = e.width * z, h = e.height * z
     let img = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { _ in
-        NSColor.black.withAlphaComponent(0.16).setFill(); NSBezierPath(ovalIn: NSRect(x: 0, y: 0, width: 20, height: 20)).fill()
         i.draw(in: NSRect(x: 10 - w / 2, y: 10 - h / 2, width: w, height: h), from: e, operation: .sourceOver, fraction: 1); return true
     }
     img.isTemplate = true      // prende da solo il colore del testo, col tema chiaro e scuro
@@ -316,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let x = AppAperte.elenco().first
         titoloApp.isHidden = x == nil; rigaApp.isHidden = x == nil
         guard let x else { return }
-        rigaApp.attributedTitle = AppAperte.titolo(x); rigaApp.image = AppAperte.icona(x); appVecchia = x.app
+        rigaApp.attributedTitle = AppAperte.titolo(x); rigaApp.image = AppAperte.icona(x); mostraIcona(rigaApp); appVecchia = x.app
         rigaApp.toolTip = "Clicca per aprire \(x.nome)"
     }
     @objc func soloDaLeggere() {}
@@ -331,7 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func metti(_ nome: String, _ v: NSMenuItem) {
         guard v.representedObject as? String != nome else { return }
         v.representedObject = nome
-        v.image = simboloTondo(nome)
+        v.image = simboloMenu(nome); mostraIcona(v)
     }
 
     // Riga del menu facoltativa: nascosta se non c'è niente da dire.
@@ -652,7 +658,7 @@ if CommandLine.arguments.contains("--prova-uso") {
     ok("riga del registro", Uso.data("2026-12-29 02:23:39 +0100 Wake   ")?.timeIntervalSince1970 == 1798507419, "\(Uso.data("2026-12-29 02:23:39 +0100 Wake   ")?.timeIntervalSince1970 ?? 0)")
     ok("durate", [0, 26, 146, 1439, 1440, 3490].map(Uso.durata) == ["0m", "26m", "2h 26m", "23h 59m", "1g 0h 0m", "2g 10h 10m"], [0, 26, 146, 1439, 1440, 3490].map(Uso.durata).joined(separator: ", "))
     let nomi = ["hourglass", "gauge.with.dots.needle.50percent", "powerplug", "chart.line.uptrend.xyaxis", "exclamationmark.triangle", "laptopcomputer", "sunrise", "power", "xmark", "battery.100percent.bolt"] + [0, 25, 50, 75, 100].map { "battery.\($0)percent" }
-    ok("icone tutte uguali", nomi.allSatisfy { simboloTondo($0)?.size == NSSize(width: 20, height: 20) }, "\(nomi.count) icone da 20 punti")
+    ok("icone tutte uguali", nomi.allSatisfy { simboloMenu($0)?.size == NSSize(width: 20, height: 20) }, "\(nomi.count) icone da 20 punti")
     let finta: AppAperte.App = ("Final Cut Pro", ora.addingTimeInterval(-9000), nil); ok("app e tempo", AppAperte.titolo(finta, ora: ora).string == "Final Cut Pro   2h 30m", AppAperte.titolo(finta, ora: ora).string)
     let j = Date(), v = AppAperte.elenco(); print("app aperte adesso:", v.map { "\($0.nome) \(AppAperte.tempo($0))" }.joined(separator: ", "), String(format: "(%.1f ms)", Date().timeIntervalSince(j) * 1000))
     let i = Date(), d = Uso.dalRegistro(); print("dal registro di questo Mac:", d.map { Uso.riga(da: $0, stop: true).uso } ?? "-", String(format: "(%.1f s)", Date().timeIntervalSince(i)))
