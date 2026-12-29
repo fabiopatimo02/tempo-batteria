@@ -11,7 +11,8 @@
 // La potenza in ingresso la legge da PowerTelemetryData > SystemPowerIn (milliwatt).
 //
 // Clic sul testo: tempo alla carica completa (se in carica), autonomia stimata,
-// percentuale e consumo medio, dati del caricatore, "Esci".
+// percentuale e consumo medio, dati del caricatore, da quanto il Mac è in uso
+// dopo l'ultimo stop, "Esci".
 
 import Cocoa
 import IOKit
@@ -97,6 +98,59 @@ struct Andamento {
     }
 }
 
+// Da quanto il Mac è in uso dopo l'ultimo stop.
+// Conta solo i risvegli veri: quelli brevi a schermo spento, che macOS fa da solo per posta e aggiornamenti, no.
+final class Uso {
+    let pref = UserDefaults.standard
+    var risveglio: Date?          // nil = nessuno stop da quando il Mac è acceso
+    var pronto = false
+
+    static func orarioDiSistema(_ nome: String) -> Date? {
+        var t = timeval(), n = MemoryLayout<timeval>.size
+        guard sysctlbyname(nome, &t, &n, nil, 0) == 0, t.tv_sec > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(t.tv_sec))
+    }
+    static var acceso: Date { orarioDiSistema("kern.boottime") ?? Date() }
+
+    func svegliato(_ d: Date = Date()) { risveglio = d; pronto = true; pref.set(d.timeIntervalSince1970, forKey: "risveglio") }
+
+    // All'avvio dell'app: vale l'orario già segnato, se dopo non c'è stato un altro risveglio.
+    // Altrimenti lo cerca una volta sola nel registro di macOS, senza bloccare la barra.
+    func avvia(_ fatto: @escaping () -> Void) {
+        let acceso = Self.acceso, ultimo = Self.orarioDiSistema("kern.waketime"), segnato = Date(timeIntervalSince1970: pref.double(forKey: "risveglio"))
+        guard let ultimo, ultimo > acceso else { pronto = true; return fatto() }
+        if segnato >= ultimo.addingTimeInterval(-5) { risveglio = segnato; pronto = true; return fatto() }
+        DispatchQueue.global(qos: .utility).async {
+            let d = Self.dalRegistro().flatMap { $0 > acceso ? $0 : nil }
+            DispatchQueue.main.async {
+                if !self.pronto { if let d { self.svegliato(d) } else { self.pronto = true } }
+                fatto()
+            }
+        }
+    }
+
+    static func dalRegistro() -> Date? {
+        let c = Process(), t = Pipe(); c.executableURL = URL(fileURLWithPath: "/bin/sh")
+        c.arguments = ["-c", "/usr/bin/pmset -g log | /usr/bin/grep -E '^[0-9-]+ [0-9:]+ [+-][0-9]+ Wake[[:space:]]' | /usr/bin/grep -v 'Wake Requests' | /usr/bin/tail -1"]
+        c.standardOutput = t; c.standardError = FileHandle.nullDevice
+        guard (try? c.run()) != nil else { return nil }
+        let riga = String(decoding: t.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self); c.waitUntilExit()
+        return data(riga)
+    }
+    static func data(_ riga: String) -> Date? {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
+        return f.date(from: String(riga.prefix(25)))
+    }
+
+    static func riga(da: Date, stop: Bool, ora: Date = Date()) -> String {
+        let m = max(0, Int(ora.timeIntervalSince(da) / 60)), f = DateFormatter(); f.locale = Locale(identifier: "it_IT")
+        f.dateFormat = Calendar.current.isDate(da, inSameDayAs: ora) ? "'alle' H:mm" : "EEEE 'alle' H:mm"
+        if ora.timeIntervalSince(da) > 6 * 86400 { f.dateFormat = "'il' d MMMM 'alle' H:mm" }
+        return "In uso da \(m / 60):\(String(format: "%02d", m % 60)) · \(stop ? "riattivato" : "acceso") \(f.string(from: da))"
+    }
+    var testo: String? { pronto ? Self.riga(da: risveglio ?? Self.acceso, stop: risveglio != nil) : nil }
+}
+
 struct Campione {
     let accumulato: Double   // AccumulatedSystemLoad
     let conteggio: Double    // SystemLoadAccumulatorCount
@@ -112,6 +166,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let rigaCaricatore = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaIntermittenza = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let rigaAndamento = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let rigaUso = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let uso = Uso()
     var timer: Timer?
     let stima = Stima()
     let avvisi = Avvisi()
@@ -125,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rigaCaricatore.isEnabled = false
         rigaIntermittenza.isEnabled = false
         rigaAndamento.isEnabled = false
+        rigaUso.isEnabled = false
         menu.addItem(rigaCarica)
         menu.addItem(rigaAndamento)
         menu.addItem(rigaAutonomia)
@@ -132,11 +189,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(rigaCaricatore)
         menu.addItem(rigaIntermittenza)
         menu.addItem(.separator())
+        menu.addItem(rigaUso)
+        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Esci da Tempo Batteria",
                                 action: #selector(NSApplication.terminate(_:)),
                                 keyEquivalent: "q"))
         item.menu = menu
         update()
+        uso.avvia { [weak self] in self?.mostraUso() }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.uso.svegliato(); self?.mostraUso()
+        }
 
         // Aggiorna ogni 10 secondi e subito quando si attacca/stacca l'alimentatore.
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
@@ -169,7 +232,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         imposta(rigaCaricatore, r.caricatore)
         imposta(rigaIntermittenza, r.intermittenza)
         imposta(rigaAndamento, r.andamento)
+        mostraUso()
     }
+
+    func mostraUso() { imposta(rigaUso, uso.testo ?? "In uso: lo sto leggendo") }
 
     // Riga del menu facoltativa: nascosta se non c'è niente da dire.
     func imposta(_ voce: NSMenuItem, _ testo: String?) {
@@ -474,6 +540,20 @@ if let i = CommandLine.arguments.firstIndex(of: "--osserva"), i + 1 < CommandLin
         fflush(stdout)
         if n < volte { sleep(10) }
     }
+    exit(0)
+}
+
+// Prova del tempo in uso: --prova-uso
+if CommandLine.arguments.contains("--prova-uso") {
+    func ok(_ n: String, _ b: Bool, _ v: String) { print(b ? "OK  " : "ERR ", n, "→", v) }
+    let c = Calendar.current, ora = c.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 4, minute: 25))!
+    func t(_ s: Double, _ stop: Bool = true) -> String { Uso.riga(da: ora.addingTimeInterval(-s), stop: stop, ora: ora) }
+    ok("stesso giorno", t(7320) == "In uso da 2:02 · riattivato alle 2:23", t(7320))
+    ok("appena sveglio", t(20).hasPrefix("In uso da 0:00"), t(20)); ok("orologio spostato indietro", t(-300).hasPrefix("In uso da 0:00"), t(-300))
+    ok("ieri", t(30000) == "In uso da 8:20 · riattivato lunedì alle 20:05", t(30000))
+    ok("mai in stop", t(7320, false) == "In uso da 2:02 · acceso alle 2:23", t(7320, false)); ok("una settimana", t(8 * 86400).contains("21 dicembre"), t(8 * 86400))
+    ok("riga del registro", Uso.data("2026-12-29 02:23:39 +0100 Wake   ")?.timeIntervalSince1970 == 1798507419, "\(Uso.data("2026-12-29 02:23:39 +0100 Wake   ")?.timeIntervalSince1970 ?? 0)")
+    let i = Date(), d = Uso.dalRegistro(); print("dal registro di questo Mac:", d.map { Uso.riga(da: $0, stop: true) } ?? "-", String(format: "(%.1f s)", Date().timeIntervalSince(i)))
     exit(0)
 }
 
