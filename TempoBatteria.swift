@@ -264,6 +264,54 @@ func simboloMenu(_ nome: String) -> NSImage? {
     return img
 }
 
+/// Il limite di ricarica di macOS (quello di Impostazioni > Batteria), acceso e spento da qui: lo tiene macOS, quindi vale anche a Mac in stop o con l'app chiusa.
+/// Non serve la password. Sui Mac dove non c'è (macOS vecchi o processori Intel) `leggi` dà nil e l'opzione non compare.
+enum Limite {
+    /// Tempo Batteria e i Riquadri si avvisano, così il tasto è giusto in tutti e due.
+    static let cambiato = Notification.Name("com.tempobatteria.limite")
+    static let scelto = 80, coda = DispatchQueue(label: "limite", qos: .utility)
+    private static let cliente: NSObject? = {
+        guard dlopen("/System/Library/PrivateFrameworks/PowerUI.framework/PowerUI", RTLD_LAZY) != nil, let c = NSClassFromString("PowerUISmartChargeClient") as? NSObject.Type,
+              let v = (c as AnyObject).perform(NSSelectorFromString("alloc"))?.takeUnretainedValue().perform(NSSelectorFromString("initWithClientName:"), with: "Tempo Batteria")?.takeRetainedValue() as? NSObject,
+              ["isMCLSupported", "isMCLCurrentlyEnabled:", "getMCLLimitWithError:", "setMCLLimit:error:"].allSatisfy({ v.responds(to: NSSelectorFromString($0)) }) else { return nil }
+        typealias F = @convention(c) (NSObject, Selector) -> Bool; let s = NSSelectorFromString("isMCLSupported")
+        return unsafeBitCast(v.method(for: s), to: F.self)(v, s) ? v : nil
+    }()
+    /// 100 = nessun limite, 80 = si ferma all'80%, nil = questo Mac non lo permette. Aspetta la risposta di macOS: si chiama fuori dal filo principale.
+    static func leggi() -> Int? {
+        guard let c = cliente else { return nil }; var e: NSError?
+        typealias S = @convention(c) (NSObject, Selector, UnsafeMutablePointer<NSError?>) -> UInt64; typealias L = @convention(c) (NSObject, Selector, UnsafeMutablePointer<NSError?>) -> UInt8
+        let s = NSSelectorFromString("isMCLCurrentlyEnabled:"), l = NSSelectorFromString("getMCLLimitWithError:")
+        let stato = unsafeBitCast(c.method(for: s), to: S.self)(c, s, &e); guard e == nil else { return nil }
+        let q = Int(unsafeBitCast(c.method(for: l), to: L.self)(c, l, &e)); guard e == nil else { return nil }
+        return stato == 1 && (50..<100).contains(q) ? q : 100
+    }
+    @discardableResult static func metti(_ q: Int) -> Bool {
+        guard let c = cliente else { return false }; var e: NSError?; typealias F = @convention(c) (NSObject, Selector, UInt8, UnsafeMutablePointer<NSError?>) -> Bool
+        let s = NSSelectorFromString("setMCLLimit:error:"); let ok = unsafeBitCast(c.method(for: s), to: F.self)(c, s, UInt8(q), &e) && e == nil
+        DistributedNotificationCenter.default().postNotificationName(cambiato, object: nil, userInfo: nil, deliverImmediately: true); return ok
+    }
+}
+
+/// La salute della batteria: la capacità massima ufficiale di macOS, la stessa di Impostazioni > Batteria. Cambia in mesi, quindi si legge una volta al giorno.
+struct Salute: Equatable { var pct = 0, normale = true
+    static let coda = DispatchQueue(label: "salute", qos: .utility), pref = UserDefaults.standard
+    static func ricordata() -> Salute? { let p = pref.integer(forKey: "salute"); return p > 0 ? Salute(pct: p, normale: !pref.bool(forKey: "saluteDaVedere")) : nil }
+    static func vecchia(_ ora: Date = Date()) -> Bool { let t = pref.double(forKey: "saluteAlle"); return ora.timeIntervalSince1970 - t > 86400 || ora.timeIntervalSince1970 < t }
+    static func capisci(_ d: Data) -> Salute? {
+        func cerca(_ v: Any) -> [String: Any]? { if let m = v as? [String: Any] { if let x = m["sppower_battery_health_info"] as? [String: Any] { return x }; for y in m.values { if let x = cerca(y) { return x } } }; if let a = v as? [Any] { for y in a { if let x = cerca(y) { return x } } }; return nil }
+        guard let j = try? JSONSerialization.jsonObject(with: d), let m = cerca(j), let c = m["sppower_battery_health_maximum_capacity"] as? String, let p = Int(c.filter(\.isNumber)), (1...100).contains(p) else { return nil }
+        let s = (m["sppower_battery_health"] as? String ?? "").lowercased(); return Salute(pct: p, normale: s.isEmpty || s.contains("good") || s.contains("normal"))
+    }
+    /// Un controllo leggero: chiede a macOS solo se l'ultimo valore ha più di un giorno.
+    static func aggiorna(_ fatto: @escaping (Salute) -> Void) {
+        guard vecchia() else { return }; pref.set(Date().timeIntervalSince1970, forKey: "saluteAlle")
+        coda.async { let c = Process(), t = Pipe(); c.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler"); c.arguments = ["SPPowerDataType", "-json"]; c.standardOutput = t; c.standardError = FileHandle.nullDevice
+            guard (try? c.run()) != nil else { return }; let d = t.fileHandleForReading.readDataToEndOfFile(); c.waitUntilExit(); guard let s = capisci(d) else { return }
+            pref.set(s.pct, forKey: "salute"); pref.set(!s.normale, forKey: "saluteDaVedere"); DispatchQueue.main.async { fatto(s) } }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let menu = NSMenu()
@@ -280,6 +328,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let rigaUso = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let titoloApp = NSMenuItem(title: "App aperta da più tempo", action: nil, keyEquivalent: "")
     let rigaApp = NSMenuItem(title: "", action: #selector(mostraApp), keyEquivalent: "")
+    let rigaSalute = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let rigaLimite = NSMenuItem(title: "", action: #selector(cambiaLimite), keyEquivalent: "")
+    let spazioLimite = NSMenuItem.separator()
+    var limite: Int?
     var appVecchia: NSRunningApplication?
     let titoloConsuma = NSMenuItem(title: "App che consuma di più", action: nil, keyEquivalent: "")
     let rigaConsuma = NSMenuItem(title: "", action: #selector(mostraConsuma), keyEquivalent: "")
@@ -294,7 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Righe solo da leggere, ma a colore pieno: spente, le icone quasi non si vedrebbero.
-        for v in [rigaCarica, rigaAndamento, rigaAutonomia, rigaDettagli, rigaConsumo, rigaFonte, rigaEntrano, rigaCaricatore, rigaIntermittenza, rigaUso, rigaRisveglio] {
+        for v in [rigaCarica, rigaAndamento, rigaAutonomia, rigaDettagli, rigaConsumo, rigaFonte, rigaSalute, rigaEntrano, rigaCaricatore, rigaIntermittenza, rigaUso, rigaRisveglio] {
             v.target = self; v.action = #selector(soloDaLeggere)
         }
         titoloApp.isEnabled = false
@@ -304,10 +356,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(rigaDettagli)
         menu.addItem(rigaConsumo)
         menu.addItem(rigaFonte)
+        metti("heart", rigaSalute); mostraSalute(Salute.ricordata())
+        menu.addItem(rigaSalute)
         menu.addItem(rigaEntrano)
         menu.addItem(rigaCaricatore)
         menu.addItem(rigaAndamento)
         menu.addItem(rigaIntermittenza)
+        menu.addItem(spazioLimite)
+        rigaLimite.target = self; metti("arrow.up.to.line", rigaLimite); mostraLimite(nil)
+        menu.addItem(rigaLimite)
         menu.addItem(.separator())
         menu.addItem(rigaUso)
         menu.addItem(rigaRisveglio)
@@ -327,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         update()
+        Salute.aggiorna { [weak self] in self?.mostraSalute($0) }
         uso.avvia { [weak self] in self?.mostraUso() }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.uso.svegliato(); self?.mostraUso()
@@ -376,6 +434,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Uso e app si calcolano solo quando apri il menu: da chiuso non costano niente.
     func menuWillOpen(_ m: NSMenu) {
         mostraUso()
+        Salute.aggiorna { [weak self] in self?.mostraSalute($0) }
+        // macOS risponde in meno di un millesimo; se non risponde, il menu si apre lo stesso con l'ultimo valore.
+        let pronto = DispatchSemaphore(value: 0); var q: Int?
+        Limite.coda.async { q = Limite.leggi(); pronto.signal() }
+        if pronto.wait(timeout: .now() + 0.3) == .success { mostraLimite(q) }
         let c = consumi.prima()
         for v in [titoloConsuma, rigaConsuma, spazioConsuma] { v.isHidden = c == nil }
         if let c {
@@ -387,6 +450,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let x else { return }
         rigaApp.attributedTitle = AppAperte.titolo(x); rigaApp.image = AppAperte.icona(x); mostraIcona(rigaApp); appVecchia = x.app
         rigaApp.toolTip = "Clicca per aprire \(x.nome)"
+    }
+    // Il limite di ricarica: un clic lo accende all'80%, un altro lo spegne.
+    static func titoloLimite(_ q: Int) -> NSAttributedString {
+        let f = NSFont.menuFont(ofSize: 0), t = NSMutableAttributedString(string: "Limite di ricarica all'80%", attributes: [.font: f])
+        if q < 100, q != 80 { t.mutableString.setString("Limite di ricarica al \(q)%") }
+        t.append(NSAttributedString(string: q < 100 ? "   attivo" : "   spento", attributes: [.font: f, .foregroundColor: q < 100 ? NSColor.systemGreen : NSColor.secondaryLabelColor]))
+        return t
+    }
+    func mostraSalute(_ s: Salute?) { imposta(rigaSalute, s.map { "Salute della batteria: \($0.pct)% · \($0.normale ? "normale" : "da controllare")" }) }
+    func mostraLimite(_ q: Int?) {
+        limite = q; rigaLimite.isHidden = q == nil; spazioLimite.isHidden = q == nil
+        guard let q else { return }
+        rigaLimite.attributedTitle = Self.titoloLimite(q)
+        rigaLimite.toolTip = q < 100 ? "Clicca per caricare fino al 100%" : "Clicca per fermare la ricarica all'80%"
+    }
+    @objc func cambiaLimite() {
+        guard let q = limite else { return }; let n = q < 100 ? 100 : Limite.scelto
+        mostraLimite(n); Limite.coda.async { Limite.metti(n) }
     }
     @objc func soloDaLeggere() {}
     @objc func mostraApp() { appVecchia?.activate() }
@@ -662,6 +743,23 @@ if let i = CommandLine.arguments.firstIndex(of: "--anteprima"), i + 1 < CommandL
     exit(0)
 }
 
+// Prova del menu vero, con le righe e le icone che disegna macOS: --foto-menu file.png
+if let i = CommandLine.arguments.firstIndex(of: "--foto-menu"), i + 1 < CommandLine.arguments.count {
+    let app = NSApplication.shared, d = AppDelegate(); app.setActivationPolicy(.accessory); app.delegate = d; let dove = CommandLine.arguments[i + 1]
+    let t = Timer(timeInterval: 2, repeats: false) { _ in
+        let w = NSApp.windows.first { String(describing: type(of: $0)).contains("Menu") }
+        if let v = w?.contentView, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+            v.cacheDisplay(in: v.bounds, to: b)
+            let z = NSImage(size: v.bounds.size, flipped: false) { q in NSColor(white: 0.16, alpha: 1).setFill(); q.fill(); return b.draw(in: q, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil) }
+            if let y = z.tiffRepresentation, let r = NSBitmapImageRep(data: y) { try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dove)) }
+        } else { print("menu non trovato:", NSApp.windows.map { String(describing: type(of: $0)) }) }
+        exit(0)
+    }
+    RunLoop.main.add(t, forMode: .common); RunLoop.main.add(t, forMode: .eventTracking)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { d.menu.appearance = NSAppearance(named: .darkAqua); d.menu.popUp(positioning: nil, at: NSPoint(x: 300, y: 800), in: nil); print("menu chiuso subito"); exit(1) }
+    app.run()
+}
+
 // Prova dei suoni: --prova-suoni fa sentire l'avviso dell'80% e poi quello del 100%.
 if CommandLine.arguments.contains("--prova-suoni") {
     let a = Avvisi()
@@ -721,6 +819,8 @@ if CommandLine.arguments.contains("--prova-uso") {
     ok("appena sveglio", t(20).hasPrefix("In uso da 0m"), t(20)); ok("orologio spostato indietro", t(-300).hasPrefix("In uso da 0m"), t(-300))
     ok("ieri", t(30000) == "In uso da 8h 20m · Riattivato lunedì alle 20:05", t(30000))
     ok("mai in stop", t(7320, false) == "In uso da 2h 2m · Acceso alle 2:23", t(7320, false)); ok("una settimana", t(8 * 86400).contains("21 dicembre"), t(8 * 86400))
+    func sal(_ h: String, _ c: String) -> Salute? { Salute.capisci(Data("{\"SPPowerDataType\":[{\"_name\":\"x\",\"sppower_battery_health_info\":{\"sppower_battery_health\":\"\(h)\",\"sppower_battery_health_maximum_capacity\":\"\(c)\"}}]}".utf8)) }
+    ok("salute normale", sal("Good", "80%") == Salute(pct: 80, normale: true), "80%"); ok("salute da controllare", sal("Service Recommended", "71%") == Salute(pct: 71, normale: false), "71%"); ok("salute assente", Salute.capisci(Data("{}".utf8)) == nil, "-")
     ok("riga del registro", Uso.data("2026-12-29 02:23:39 +0100 Wake   ")?.timeIntervalSince1970 == 1798507419, "\(Uso.data("2026-12-29 02:23:39 +0100 Wake   ")?.timeIntervalSince1970 ?? 0)")
     ok("durate", [0, 26, 146, 1439, 1440, 3490].map(Uso.durata) == ["0m", "26m", "2h 26m", "23h 59m", "1g 0h 0m", "2g 10h 10m"], [0, 26, 146, 1439, 1440, 3490].map(Uso.durata).joined(separator: ", "))
     let nomi = ["hourglass", "gauge.with.dots.needle.50percent", "powerplug", "chart.line.uptrend.xyaxis", "exclamationmark.triangle", "laptopcomputer", "sunrise", "power", "xmark", "battery.100percent.bolt"] + [0, 25, 50, 75, 100].map { "battery.\($0)percent" }
@@ -736,13 +836,14 @@ if CommandLine.arguments.contains("--prova-uso") {
 
 // Prova grafica delle righe del menu, con le icone vere: --anteprima-menu file.png
 if let i = CommandLine.arguments.firstIndex(of: "--anteprima-menu"), i + 1 < CommandLine.arguments.count {
-    let v = [("battery.100percent.bolt", "Carica completa tra 0:42"), ("hourglass", "Autonomia stimata: 5:10"), ("gauge.with.dots.needle.50percent", "Consumo medio: 15,1 W"), ("battery.75percent", "In carica · 68%"),
-             ("bolt", "Entrano 48,3 W"), ("powerplug", "Caricatore da 96 W"), ("chart.line.uptrend.xyaxis", "Ricarica in aumento: 21 → 33 W alla batteria"), ("chart.line.flattrend.xyaxis", "Ricarica stabile: 33 W alla batteria"), ("chart.line.downtrend.xyaxis", "Ricarica in calo: 33 → 12 W alla batteria")]
+    let v = [("battery.100percent.bolt", "Carica completa tra 0:42"), ("hourglass", "Autonomia stimata: 5:10"), ("gauge.with.dots.needle.50percent", "Consumo medio: 15,1 W"), ("battery.75percent", "In carica · 68%"), ("heart", "Salute della batteria: 92% · normale"),
+             ("bolt", "Entrano 48,3 W"), ("powerplug", "Caricatore da 96 W"), ("chart.line.uptrend.xyaxis", "Ricarica in aumento: 21 → 33 W alla batteria"), ("chart.line.flattrend.xyaxis", "Ricarica stabile: 33 W alla batteria"), ("chart.line.downtrend.xyaxis", "Ricarica in calo: 33 → 12 W alla batteria"), ("arrow.up.to.line", "Limite di ricarica all'80%")]
     let img = NSImage(size: NSSize(width: 340, height: CGFloat(v.count) * 26 + 16), flipped: true) { q in
         NSColor(white: 0.16, alpha: 1).setFill(); q.fill()
         for (k, x) in v.enumerated() { let y = 8 + CGFloat(k) * 26
             if let s = simboloMenu(x.0) { let t = NSImage(size: s.size, flipped: false) { z in s.draw(in: z); NSColor.white.set(); z.fill(using: .sourceAtop); return true }; t.draw(in: NSRect(x: 12, y: y + 3, width: 20, height: 20), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil) } else { print("manca", x.0) }
-            (x.1 as NSString).draw(at: NSPoint(x: 40, y: y + 5), withAttributes: [.font: NSFont.menuFont(ofSize: 13), .foregroundColor: NSColor.white]) }
+            (x.1 as NSString).draw(at: NSPoint(x: 40, y: y + 5), withAttributes: [.font: NSFont.menuFont(ofSize: 13), .foregroundColor: NSColor.white])
+            if x.0 == "arrow.up.to.line" { ("attivo" as NSString).draw(at: NSPoint(x: 52 + (x.1 as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 13)]).width, y: y + 5), withAttributes: [.font: NSFont.menuFont(ofSize: 13), .foregroundColor: NSColor.systemGreen]) } }
         return true }
     if let b = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(img.size.width) * 2, pixelsHigh: Int(img.size.height) * 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
         b.size = img.size; NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: b); img.draw(in: NSRect(origin: .zero, size: img.size)); NSGraphicsContext.restoreGraphicsState()

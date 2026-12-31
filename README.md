@@ -6,7 +6,7 @@
 
 **Quanto dura ancora il Mac, in ore e minuti, nella barra dei menu. Solo i numeri, senza icona. In carica, i watt che entrano.**
 
-![Versione](https://img.shields.io/badge/versione-1.8-0D8C9E)
+![Versione](https://img.shields.io/badge/versione-1.9-0D8C9E)
 ![macOS](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-AppKit-F05138?logo=swift&logoColor=white)
 ![Dipendenze](https://img.shields.io/badge/dipendenze-nessuna-2ea44f)
@@ -27,6 +27,8 @@
 | 🟢 **Caricamento ottimizzato** | I watt diventano verdi quando macOS mette in pausa la carica per proteggere la batteria. |
 | 🟠 **Caricatore che non basta** | I watt diventano arancioni se la batteria cala anche in carica. |
 | 📈 **Andamento della ricarica** | Nel menu dice se la ricarica è in aumento, stabile, in calo o ferma, e prova a spiegare perché cala. |
+| 🔋 **Limite di ricarica all'80%** | Una voce del menu lo accende e lo spegne con un clic, senza password. |
+| ❤️ **Salute della batteria** | Nel menu, la capacità massima ufficiale di macOS e se è tutto normale. |
 | 🔁 **Va e viene** | Nel menu avvisa se il caricatore si stacca e riattacca da solo. |
 | 🔔 **Avvisi** | Un suono all'80%, e al 100% un altro suono con una voce. |
 | 🕑 **Tempo in uso** | Nel menu dice da quanto stai usando il Mac dopo l'ultimo stop, e a che ora l'hai riattivato. |
@@ -68,6 +70,8 @@
 | `… · batteria calda`, `il Mac consuma di più`, `arriva meno corrente` | Il motivo più probabile del calo sotto l'80% |
 
 I watt alla batteria sono meno di quelli nella barra: il resto lo usa il Mac.
+
+**Limite di ricarica (nel menu):** è lo stesso di Impostazioni > Batteria. Lo gestisce macOS, quindi vale anche a Mac in stop o con l'app chiusa. Da spento il Mac carica fino al 100%. Se il tuo Mac non lo permette, la voce non compare.
 
 **Tempo in uso (nel menu):** `In uso da 2h 2m` e, sotto, `Riattivato alle 2:23`. Riparte da zero a ogni stop. I risvegli brevi a schermo spento, che macOS fa da solo, non contano. Se il Mac non è mai andato in stop, conta da quando è acceso.
 
@@ -126,6 +130,7 @@ APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 
 | Versione | Data | Cosa è arrivato |
 |---|---|---|
+| **1.9** | 31/12/2026 | Nel menu, il **limite di ricarica all'80%** da accendere e spegnere con un clic, e la **salute della batteria** |
 | **1.8** | 29/12/2026 | Nel menu ogni dato ha la sua riga e la sua icona: autonomia, consumo medio, batteria o alimentatore, tempo in uso, ora in cui il Mac si è riattivato. C'è anche l'app che consuma di più. Watt che entrano, caricatore e andamento della ricarica sono tre righe separate, e l'andamento si vede sempre col caricatore attaccato |
 | **1.7.1** | 29/12/2026 | L'app aperta da più tempo ha la sua icona, come nel menu Batteria di macOS, e con un clic si apre. Oltre un giorno si leggono anche i minuti: `2g 10h 58m` |
 | **1.7** | 29/12/2026 | Nel menu, l'app aperta da più tempo. |
@@ -157,7 +162,7 @@ Il progetto è nato chiedendo le cose a Claude, una alla volta. Questi sono i me
 </details>
 
 > [!IMPORTANT]
-> I dati della batteria arrivano da una parte di macOS non documentata: con un aggiornamento, o su Mac molto diversi, alcuni valori potrebbero mancare.
+> I dati della batteria e il limite di ricarica passano da una parte di macOS non documentata: con un aggiornamento, o su Mac molto diversi, alcuni valori potrebbero mancare.
 
 ---
 
