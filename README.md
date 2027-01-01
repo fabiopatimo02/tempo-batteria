@@ -30,7 +30,7 @@
 | 🔋 **Limite di ricarica all'80%** | Una voce del menu lo accende e lo spegne con un clic, senza password. |
 | ❤️ **Salute della batteria** | Nel menu, la capacità massima ufficiale di macOS e se è tutto normale. |
 | 🔁 **Va e viene** | Nel menu avvisa se il caricatore si stacca e riattacca da solo. |
-| 🔔 **Avvisi** | Un suono all'80%, e al 100% un altro suono con una voce. |
+| 🔔 **Avvisi** | Un suono all'80%, e un altro suono al 100%. |
 | 🕑 **Tempo in uso** | Nel menu dice da quanto stai usando il Mac dopo l'ultimo stop, e a che ora l'hai riattivato. |
 | 🗂️ **App aperta da più tempo** | Nel menu, l'icona e il nome dell'app che è aperta da più tempo, e da quanto. Con un clic si apre. |
 | 📋 **Menu** | Tempo alla carica completa, percentuale, consumo medio, potenza del caricatore: ogni voce ha la sua icona. |
@@ -104,7 +104,7 @@ flowchart LR
     A[Batteria del Mac] -- energia rimasta --> C[Tempo Batteria<br>barra dei menu]
     B[Consumo del Mac<br>ultimi 10 minuti] --> C
     D[Caricatore] -- watt in ingresso --> C
-    C -- 80% e 100% --> E[Suoni e voce]
+    C -- 80% e 100% --> E[Suoni]
 ```
 
 **Il calcolo:** energia rimasta nella batteria divisa per il consumo medio degli ultimi 10 minuti.
@@ -130,7 +130,7 @@ APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 
 | Versione | Data | Cosa è arrivato |
 |---|---|---|
-| **1.9** | 31/12/2026 | Nel menu, il **limite di ricarica all'80%** da accendere e spegnere con un clic, e la **salute della batteria** |
+| **1.9** | 31/12/2026 | Nel menu, il **limite di ricarica all'80%** da accendere e spegnere con un clic, e la **salute della batteria**. Al 100% c'è solo un suono, senza più la voce |
 | **1.8** | 29/12/2026 | Nel menu ogni dato ha la sua riga e la sua icona: autonomia, consumo medio, batteria o alimentatore, tempo in uso, ora in cui il Mac si è riattivato. C'è anche l'app che consuma di più. Watt che entrano, caricatore e andamento della ricarica sono tre righe separate, e l'andamento si vede sempre col caricatore attaccato |
 | **1.7.1** | 29/12/2026 | L'app aperta da più tempo ha la sua icona, come nel menu Batteria di macOS, e con un clic si apre. Oltre un giorno si leggono anche i minuti: `2g 10h 58m` |
 | **1.7** | 29/12/2026 | Nel menu, l'app aperta da più tempo. |

@@ -18,12 +18,9 @@ import Cocoa
 import IOKit
 import IOKit.ps
 import CoreText
-import AVFoundation
 
-// Avvisi sonori durante la carica: all'80% un suono, al 100% un altro suono
-// e una voce che dice "Il Mac è carico al 100 per cento".
+// Avvisi sonori durante la carica: all'80% un suono, al 100% un altro suono.
 final class Avvisi {
-    let voce = AVSpeechSynthesizer()
     var ultimaPercentuale: Int?
 
     func controlla(pct: Int, attaccato: Bool, pieno: Bool) {
@@ -37,14 +34,7 @@ final class Avvisi {
 
     func suono80() { NSSound(named: "Glass")?.play() }
 
-    func suono100() {
-        NSSound(named: "Hero")?.play()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            let frase = AVSpeechUtterance(string: "Il Mac è carico al 100 per cento")
-            frase.voice = AVSpeechSynthesisVoice(language: "it-IT")
-            self.voce.speak(frase)
-        }
-    }
+    func suono100() { NSSound(named: "Hero")?.play() }
 }
 
 struct Risultato {
