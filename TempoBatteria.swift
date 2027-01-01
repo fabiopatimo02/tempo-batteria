@@ -1,6 +1,7 @@
 // Tempo Batteria: testo nella barra dei menu, senza icona.
 // - A batteria: solo l'autonomia stimata (es. 3:45).
 // - Col caricatore attaccato: solo la potenza che entra (es. 19 W), in font condensed.
+//   Se la batteria scende apposta verso il limite, quanto manca (es. ~10 min): "0 W" sembrava un guasto.
 //
 // Come calcola l'autonomia: energia rimasta nella batteria (mAh x volt) diviso il
 // consumo medio del Mac negli ultimi 10 minuti. Il consumo lo legge dal Mac
@@ -282,15 +283,17 @@ enum Limite {
         DistributedNotificationCenter.default().postNotificationName(cambiato, object: nil, userInfo: nil, deliverImmediately: true); return ok
     }
     /// Sopra il limite macOS fa scendere la batteria anche col caricatore attaccato, e poi la tiene lì. Minuti che mancano (0 = pochi dati), nil se non sta scendendo per questo.
-    static func discesa(pct: Int, limite: Int?, attaccato: Bool, inCarica: Bool, corrente: Double, capacita: Double) -> Int? {
+    static func discesa(pct: Int, limite: Int?, attaccato: Bool, inCarica: Bool, corrente: Double, media: Double = 0, capacita: Double) -> Int? {
         guard attaccato, !inCarica, let q = limite, q < 100, pct > q, corrente < -50 else { return nil }
-        let m = Double(pct - q) / 100 * capacita / -corrente * 60
+        let m = Double(pct - q) / 100 * capacita / (media > 50 ? media : -corrente) * 60      // col consumo medio: quello del momento fa ballare il numero
         return capacita > 0 && m < 24 * 60 ? max(1, Int(m.rounded())) : 0
     }
     /// "all'80%", "al 90%".
     static func al(_ q: Int) -> String { ([1, 8, 11].contains(q) || (80...89).contains(q) ? "all'" : "al ") + "\(q)%" }
     /// A passi di 5 minuti: il consumo cambia di continuo e il numero non deve ballare.
-    static func circa(_ m: Int) -> String { let x = m < 10 ? m : Int((Double(m) / 5).rounded()) * 5; return x < 60 ? "circa \(x) min" : "circa \(x / 60)h" + (x % 60 > 0 ? " \(x % 60)m" : "") }
+    static func circa(_ m: Int) -> String { let x = m < 10 ? m : Int((Double(m) / 5).rounded()) * 5; return x < 60 ? "circa \(x) min" : "circa \(x / 60):" + (x % 60 < 10 ? "0" : "") + "\(x % 60)" }
+    /// Nella barra, al posto dei watt: "~10 min". Con pochi dati solo il traguardo.
+    static func barra(_ m: Int, _ q: Int) -> String { m > 0 ? circa(m).replacingOccurrences(of: "circa ", with: "~") : "→ \(q)%" }
     /// L'ultimo valore letto: durante la discesa si ricontrolla ogni minuto, perché il limite si cambia anche da Impostazioni o dai Riquadri.
     static var ultimo: Int?, chiesto = Date.distantPast, saputo: () -> Void = {}
     static func ricontrolla() {
@@ -577,7 +580,8 @@ final class Stima {
 
         r.fonte = (attaccato ? (inCarica ? "In carica" : "Con l'alimentatore") : "A batteria") + " · \(pct)%"
         r.iconaFonte = "battery.\(pct >= 88 ? 100 : pct >= 63 ? 75 : pct >= 38 ? 50 : pct >= 13 ? 25 : 0)percent"
-        if let mW = consumoMedio(tele), energia > 0 {
+        let media = consumoMedio(tele)
+        if let mW = media, energia > 0 {
             let minuti = min(Int((energia / mW * 60).rounded()), 99 * 60 + 59)
             r.autonomia = hm(minuti)
             r.consumo = "Consumo medio: \(watt(mW, decimali: 1)) W"
@@ -595,14 +599,14 @@ final class Stima {
         var scende: Int?
         if attaccato, !inCarica, corrente < -50, caricaLimitata(p) {
             Limite.ricontrolla()
-            scende = Limite.discesa(pct: pct, limite: Limite.ultimo, attaccato: attaccato, inCarica: inCarica, corrente: corrente, capacita: numero(dati["FullChargeCapacity"]) ?? numero(dati["AppleRawMaxCapacity"]) ?? numero(p["AppleRawMaxCapacity"]) ?? 0)
+            scende = Limite.discesa(pct: pct, limite: Limite.ultimo, attaccato: attaccato, inCarica: inCarica, corrente: corrente, media: mV > 0 ? (media ?? 0) / mV * 1000 : 0, capacita: numero(dati["FullChargeCapacity"]) ?? numero(dati["AppleRawMaxCapacity"]) ?? numero(p["AppleRawMaxCapacity"]) ?? 0)
             if scende != nil { r.siScarica = false }
         }
         let nominale = numero((p["AdapterDetails"] as? [String: Any])?["Watts"]) ?? 0
         let daCaricatore = nominale > 0 ? "Caricatore da \(Int(nominale)) W" : "Caricatore attaccato"
         if attaccato {
             // Il valore vero di adesso: se il caricatore non dà corrente, è 0 W.
-            r.potenza = "\(watt(ingresso, decimali: 0)) W"
+            r.potenza = scende.flatMap { m in Limite.ultimo.map { Limite.barra(m, $0) } } ?? "\(watt(ingresso, decimali: 0)) W"
             let daCorrente = ingresso >= 500
             // Carica ferma apposta: attaccato, corrente che arriva, batteria né in carica né in scarica.
             let ferma = daCorrente && !inCarica && !pieno && pct < 100 && abs(corrente) < 50
@@ -798,9 +802,11 @@ if CommandLine.arguments.contains("--prova-andamento") {
         let r = x.riga(pct: pct, gradi: { gradi }); print(r.contains(atteso) ? "OK  " : "ERR ", nome, "→", r)
     }
     func scesa(_ n: String, _ atteso: Int?, _ p: Int, _ q: Int?, _ att: Bool = true, _ car: Bool = false, _ c: Double = -930) { let r = Limite.discesa(pct: p, limite: q, attaccato: att, inCarica: car, corrente: c, capacita: 4720); print(r == atteso ? "OK  " : "ERR ", n, "→", r as Any) }
+    for (m, v) in [(4, "~4 min"), (12, "~10 min"), (33, "~35 min"), (80, "~1:20"), (63, "~1:05"), (58, "~1:00"), (0, "→ 80%")] { let r = Limite.barra(m, 80); print(r == v ? "OK  " : "ERR ", "barra con \(m) min", "→", r) }
+    do { let r = Limite.discesa(pct: 90, limite: 80, attaccato: true, inCarica: false, corrente: -2716, media: 1000, capacita: 4720); print(r == 28 ? "OK  " : "ERR ", "un picco di consumo non fa saltare la stima", "→", r ?? -1) }
     scesa("91% col limite: scende", 33, 91, 80); scesa("arrivata all'80%: ferma", nil, 80, 80); scesa("limite spento", nil, 91, 100); scesa("limite non leggibile", nil, 91, nil)
     scesa("senza caricatore", nil, 91, 80, false); scesa("sta caricando", nil, 91, 80, true, true, 900); scesa("batteria ferma", nil, 91, 80, true, false, 0); scesa("quasi arrivata", 3, 81, 80)
-    for (x, y) in [(3, "circa 3 min"), (33, "circa 35 min"), (58, "circa 1h"), (73, "circa 1h 15m")] { print(Limite.circa(x) == y ? "OK  " : "ERR ", "tempo", x, "→", Limite.circa(x)) }
+    for (x, y) in [(3, "circa 3 min"), (33, "circa 35 min"), (58, "circa 1:00"), (73, "circa 1:15")] { print(Limite.circa(x) == y ? "OK  " : "ERR ", "tempo", x, "→", Limite.circa(x)) }
     prova("appena attaccato", "misurando", minuti: 3, da: (40, 60, 12), a: (40, 60, 12))
     prova("stabile", "stabile", da: (40, 60, 12), a: (41, 60, 12))
     prova("in aumento", "aumento", da: (25, 40, 12), a: (45, 60, 12))
