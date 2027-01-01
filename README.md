@@ -6,7 +6,7 @@
 
 **Quanto dura ancora il Mac, in ore e minuti, nella barra dei menu. Solo i numeri, senza icona. In carica, i watt che entrano.**
 
-![Versione](https://img.shields.io/badge/versione-1.9-0D8C9E)
+![Versione](https://img.shields.io/badge/versione-1.9.1-0D8C9E)
 ![macOS](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-AppKit-F05138?logo=swift&logoColor=white)
 ![Dipendenze](https://img.shields.io/badge/dipendenze-nessuna-2ea44f)
@@ -27,7 +27,7 @@
 | 🟢 **Caricamento ottimizzato** | I watt diventano verdi quando macOS mette in pausa la carica per proteggere la batteria. |
 | 🟠 **Caricatore che non basta** | I watt diventano arancioni se la batteria cala anche in carica. |
 | 📈 **Andamento della ricarica** | Nel menu dice se la ricarica è in aumento, stabile, in calo o ferma, e prova a spiegare perché cala. |
-| 🔋 **Limite di ricarica all'80%** | Una voce del menu lo accende e lo spegne con un clic, senza password. |
+| 🔋 **Limite di ricarica all'80%** | Una voce del menu lo accende e lo spegne con un clic, senza password. Se la batteria è sopra l'80%, scende anche col caricatore attaccato e poi resta lì: il menu dice tra quanto ci arriva. |
 | ❤️ **Salute della batteria** | Nel menu, la capacità massima ufficiale di macOS e se è tutto normale. |
 | 🔁 **Va e viene** | Nel menu avvisa se il caricatore si stacca e riattacca da solo. |
 | 🔔 **Avvisi** | Un suono all'80%, e un altro suono al 100%. |
@@ -130,6 +130,7 @@ APP="$HOME/Applications/Tempo Batteria.app/Contents/MacOS/TempoBatteria"
 
 | Versione | Data | Cosa è arrivato |
 |---|---|---|
+| **1.9.1** | 01/01/2027 | Col limite attivo e la batteria sopra l'80%, il menu dice che sta scendendo apposta e tra quanto arriva, invece di segnalare un caricatore che non basta |
 | **1.9** | 31/12/2026 | Nel menu, il **limite di ricarica all'80%** da accendere e spegnere con un clic, e la **salute della batteria**. Al 100% c'è solo un suono, senza più la voce |
 | **1.8** | 29/12/2026 | Nel menu ogni dato ha la sua riga e la sua icona: autonomia, consumo medio, batteria o alimentatore, tempo in uso, ora in cui il Mac si è riattivato. C'è anche l'app che consuma di più. Watt che entrano, caricatore e andamento della ricarica sono tre righe separate, e l'andamento si vede sempre col caricatore attaccato |
 | **1.7.1** | 29/12/2026 | L'app aperta da più tempo ha la sua icona, come nel menu Batteria di macOS, e con un clic si apre. Oltre un giorno si leggono anche i minuti: `2g 10h 58m` |

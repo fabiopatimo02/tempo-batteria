@@ -281,6 +281,22 @@ enum Limite {
         let s = NSSelectorFromString("setMCLLimit:error:"); let ok = unsafeBitCast(c.method(for: s), to: F.self)(c, s, UInt8(q), &e) && e == nil
         DistributedNotificationCenter.default().postNotificationName(cambiato, object: nil, userInfo: nil, deliverImmediately: true); return ok
     }
+    /// Sopra il limite macOS fa scendere la batteria anche col caricatore attaccato, e poi la tiene lì. Minuti che mancano (0 = pochi dati), nil se non sta scendendo per questo.
+    static func discesa(pct: Int, limite: Int?, attaccato: Bool, inCarica: Bool, corrente: Double, capacita: Double) -> Int? {
+        guard attaccato, !inCarica, let q = limite, q < 100, pct > q, corrente < -50 else { return nil }
+        let m = Double(pct - q) / 100 * capacita / -corrente * 60
+        return capacita > 0 && m < 24 * 60 ? max(1, Int(m.rounded())) : 0
+    }
+    /// "all'80%", "al 90%".
+    static func al(_ q: Int) -> String { ([1, 8, 11].contains(q) || (80...89).contains(q) ? "all'" : "al ") + "\(q)%" }
+    /// A passi di 5 minuti: il consumo cambia di continuo e il numero non deve ballare.
+    static func circa(_ m: Int) -> String { let x = m < 10 ? m : Int((Double(m) / 5).rounded()) * 5; return x < 60 ? "circa \(x) min" : "circa \(x / 60)h" + (x % 60 > 0 ? " \(x % 60)m" : "") }
+    /// L'ultimo valore letto: durante la discesa si ricontrolla ogni minuto, perché il limite si cambia anche da Impostazioni o dai Riquadri.
+    static var ultimo: Int?, chiesto = Date.distantPast, saputo: () -> Void = {}
+    static func ricontrolla() {
+        guard Date().timeIntervalSince(chiesto) > 60 else { return }; chiesto = Date()
+        coda.async { let q = leggi(); DispatchQueue.main.async { if ultimo != q { ultimo = q; saputo() } } }
+    }
 }
 
 /// La salute della batteria: la capacità massima ufficiale di macOS, la stessa di Impostazioni > Batteria. Cambia in mesi, quindi si legge una volta al giorno.
@@ -335,6 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var disegnato = ""            // testo e colore già in barra
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Limite.saputo = { [weak self] in self?.update(subito: true) }
         // Righe solo da leggere, ma a colore pieno: spente, le icone quasi non si vedrebbero.
         for v in [rigaCarica, rigaAndamento, rigaAutonomia, rigaDettagli, rigaConsumo, rigaFonte, rigaSalute, rigaEntrano, rigaCaricatore, rigaIntermittenza, rigaUso, rigaRisveglio] {
             v.target = self; v.action = #selector(soloDaLeggere)
@@ -428,7 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // macOS risponde in meno di un millesimo; se non risponde, il menu si apre lo stesso con l'ultimo valore.
         let pronto = DispatchSemaphore(value: 0); var q: Int?
         Limite.coda.async { q = Limite.leggi(); pronto.signal() }
-        if pronto.wait(timeout: .now() + 0.3) == .success { mostraLimite(q) }
+        if pronto.wait(timeout: .now() + 0.3) == .success { mostraLimite(q); update(subito: true) }
         let c = consumi.prima()
         for v in [titoloConsuma, rigaConsuma, spazioConsuma] { v.isHidden = c == nil }
         if let c {
@@ -450,10 +467,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func mostraSalute(_ s: Salute?) { imposta(rigaSalute, s.map { "Salute della batteria: \($0.pct)% · \($0.normale ? "normale" : "da controllare")" }) }
     func mostraLimite(_ q: Int?) {
-        limite = q; rigaLimite.isHidden = q == nil; spazioLimite.isHidden = q == nil
+        limite = q; if q != nil { Limite.ultimo = q }; rigaLimite.isHidden = q == nil; spazioLimite.isHidden = q == nil
         guard let q else { return }
         rigaLimite.attributedTitle = Self.titoloLimite(q)
-        rigaLimite.toolTip = q < 100 ? "Clicca per caricare fino al 100%" : "Clicca per fermare la ricarica all'80%"
+        rigaLimite.toolTip = q < 100 ? "Se la batteria è sopra, scende \(Limite.al(q)) e resta lì. Clicca per caricare fino al 100%" : "Clicca per tenere la batteria all'80%: se è sopra, scende anche col caricatore attaccato"
     }
     @objc func cambiaLimite() {
         guard let q = limite else { return }; let n = q < 100 ? 100 : Limite.scelto
@@ -574,6 +591,13 @@ final class Stima {
         var corrente = 0.0
         if let n = p["Amperage"] as? NSNumber { corrente = Double(Int64(bitPattern: n.uint64Value)) }
         r.siScarica = attaccato && !pieno && pct < 100 && (corrente < -50 || consumoOra > ingresso + 1000)
+        // Sopra il limite di ricarica: scende apposta, quindi niente arancione e niente allarmi sul caricatore.
+        var scende: Int?
+        if attaccato, !inCarica, corrente < -50, caricaLimitata(p) {
+            Limite.ricontrolla()
+            scende = Limite.discesa(pct: pct, limite: Limite.ultimo, attaccato: attaccato, inCarica: inCarica, corrente: corrente, capacita: numero(dati["FullChargeCapacity"]) ?? numero(dati["AppleRawMaxCapacity"]) ?? numero(p["AppleRawMaxCapacity"]) ?? 0)
+            if scende != nil { r.siScarica = false }
+        }
         let nominale = numero((p["AdapterDetails"] as? [String: Any])?["Watts"]) ?? 0
         let daCaricatore = nominale > 0 ? "Caricatore da \(Int(nominale)) W" : "Caricatore attaccato"
         if attaccato {
@@ -582,8 +606,10 @@ final class Stima {
             let daCorrente = ingresso >= 500
             // Carica ferma apposta: attaccato, corrente che arriva, batteria né in carica né in scarica.
             let ferma = daCorrente && !inCarica && !pieno && pct < 100 && abs(corrente) < 50
-            r.ottimizzato = ferma && !r.siScarica && caricaLimitata(p)
-            if r.ottimizzato {
+            r.ottimizzato = scende != nil || ferma && !r.siScarica && caricaLimitata(p)
+            if let m = scende, let q = Limite.ultimo {
+                r.carica = m > 0 ? "\(Limite.al(q).prefix(1).uppercased() + Limite.al(q).dropFirst()) tra \(Limite.circa(m))" : "Scende \(Limite.al(q))"
+            } else if r.ottimizzato {
                 r.carica = "Carica in pausa: caricamento ottimizzato"
             } else if pieno || pct >= 100 {
                 r.carica = "Batteria carica"
@@ -597,10 +623,11 @@ final class Stima {
                 r.carica = "Carica completa: sto calcolando"
             }
             r.entrano = "Entrano \(watt(ingresso, decimali: 1)) W"
-            r.caricatore = daCaricatore + (!daCorrente ? " · ora non dà corrente" : consumoOra > ingresso + 1000 ? " · non basta" : "")
+            r.caricatore = daCaricatore + (scende != nil ? "" : !daCorrente ? " · ora non dà corrente" : consumoOra > ingresso + 1000 ? " · non basta" : "")
 
             // Il caricatore va e viene? Guardo gli ultimi 5 minuti.
             let adesso = Date()
+            if scende != nil { storicoIngresso.removeAll() }      // durante la discesa il caricatore è a riposo: non è un guasto
             storicoIngresso.append((adesso, ingresso))
             storicoIngresso.removeAll { adesso.timeIntervalSince($0.quando) > 5 * 60 }
             r.intermittenza = vaEViene(storicoIngresso.map { ($0.quando.timeIntervalSince(adesso), $0.mW) })
@@ -614,10 +641,10 @@ final class Stima {
             if r.intermittenza == nil { r.andamento = andamento.riga(pct: pct, gradi: gradiBatteria) }
         } else {
             andamento.punti.removeAll()
-            if attaccato { r.andamento = r.siScarica ? "Ricarica assente: la batteria cala" : pieno || pct >= 100 ? "Ricarica finita" : "Ricarica ferma \([1, 8, 11].contains(pct) || (80...89).contains(pct) ? "all'" : "al ")\(pct)%" }
+            if attaccato { r.andamento = scende != nil ? "Scende apposta, poi resta \(Limite.al(Limite.ultimo ?? 80))" : r.siScarica ? "Ricarica assente: la batteria cala" : pieno || pct >= 100 ? "Ricarica finita" : "Ricarica ferma \([1, 8, 11].contains(pct) || (80...89).contains(pct) ? "all'" : "al ")\(pct)%" }
         }
         if let t = r.andamento {
-            r.iconaAndamento = t.contains("in aumento") ? "chart.line.uptrend.xyaxis" : t.contains("in calo") || t.contains("cala") ? "chart.line.downtrend.xyaxis" : "chart.line.flattrend.xyaxis"
+            r.iconaAndamento = t.contains("in aumento") ? "chart.line.uptrend.xyaxis" : t.contains("in calo") || t.contains("cala") || t.contains("Scende") ? "chart.line.downtrend.xyaxis" : "chart.line.flattrend.xyaxis"
         }
         return r
     }
@@ -770,6 +797,10 @@ if CommandLine.arguments.contains("--prova-andamento") {
         }
         let r = x.riga(pct: pct, gradi: { gradi }); print(r.contains(atteso) ? "OK  " : "ERR ", nome, "→", r)
     }
+    func scesa(_ n: String, _ atteso: Int?, _ p: Int, _ q: Int?, _ att: Bool = true, _ car: Bool = false, _ c: Double = -930) { let r = Limite.discesa(pct: p, limite: q, attaccato: att, inCarica: car, corrente: c, capacita: 4720); print(r == atteso ? "OK  " : "ERR ", n, "→", r as Any) }
+    scesa("91% col limite: scende", 33, 91, 80); scesa("arrivata all'80%: ferma", nil, 80, 80); scesa("limite spento", nil, 91, 100); scesa("limite non leggibile", nil, 91, nil)
+    scesa("senza caricatore", nil, 91, 80, false); scesa("sta caricando", nil, 91, 80, true, true, 900); scesa("batteria ferma", nil, 91, 80, true, false, 0); scesa("quasi arrivata", 3, 81, 80)
+    for (x, y) in [(3, "circa 3 min"), (33, "circa 35 min"), (58, "circa 1h"), (73, "circa 1h 15m")] { print(Limite.circa(x) == y ? "OK  " : "ERR ", "tempo", x, "→", Limite.circa(x)) }
     prova("appena attaccato", "misurando", minuti: 3, da: (40, 60, 12), a: (40, 60, 12))
     prova("stabile", "stabile", da: (40, 60, 12), a: (41, 60, 12))
     prova("in aumento", "aumento", da: (25, 40, 12), a: (45, 60, 12))
